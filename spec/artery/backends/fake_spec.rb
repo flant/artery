@@ -246,14 +246,16 @@ describe Artery::Backends::Fake do
     let(:script) do
       <<~RUBY
         require './config/environment'
-        ActiveSupport.on_load(:before_eager_load) { Artery.publish('test.source.create', {}) }
+        ActiveSupport.on_load(:before_eager_load) do
+          Artery.publish('test.source.create', {})
+          print 'published from the hook'
+        end
         Artery.backend_config[:strict_permissions] = true
         Artery.use_backend :fake
         Artery.backend.publish('test.healthz.check')
-        print 'published'
       RUBY
     end
 
-    it { is_expected.to match(['published', be_success]) }
+    it { is_expected.to match(['published from the hook', be_success]) }
   end
 end
