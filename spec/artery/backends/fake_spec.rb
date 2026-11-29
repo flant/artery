@@ -237,4 +237,23 @@ describe Artery::Backends::Fake do
 
     it { is_expected.to match(['models loaded, publish denied', be_success]) }
   end
+
+  context 'when a load hook publishes to a route of a model' do
+    subject do
+      Open3.capture2({ 'RAILS_ENV' => 'test' }, RbConfig.ruby, '-e', script, chdir: Rails.root.to_s)
+    end
+
+    let(:script) do
+      <<~RUBY
+        require './config/environment'
+        ActiveSupport.on_load(:before_eager_load) { Artery.publish('test.source.create', {}) }
+        Artery.backend_config[:strict_permissions] = true
+        Artery.use_backend :fake
+        Artery.backend.publish('test.healthz.check')
+        print 'published'
+      RUBY
+    end
+
+    it { is_expected.to match(['published', be_success]) }
+  end
 end

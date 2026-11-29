@@ -120,7 +120,7 @@ With `ARTERY_STRICT_PERMISSIONS=1`, or `strict_permissions: true` in `backend_co
 ARTERY_STRICT_PERMISSIONS=1 bundle exec rspec
 ```
 
-Only calls the tests reach are checked, and stubs of `Artery.request` bypass the backend and its check.
+Only calls the tests reach are checked, and stubs of `Artery.request` bypass the backend and its check. Calls made from load hooks while the first check loads the application are not checked.
 
 ## Publishing modes
 

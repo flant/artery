@@ -72,19 +72,20 @@ module Artery
       def check_permission(operation, subject)
         return unless strict_permissions?
 
-        load_application
+        return if loading_application?
         return if Permissions.new.permits?(operation, subject)
 
         raise PermissionDenied, "#{Artery.service_name} has no permission to #{operation} to #{subject}: " \
                                 "#{HINTS.fetch(operation)}"
       end
 
-      # Models and subscriptions register when their classes load; tests load them lazily. Other threads wait for
-      # the load; a check made by the loading thread itself, from a load hook, does not load again. A load that
-      # failed is retried by the next check.
-      def load_application
+      # Loads the application once and tells whether the call comes from that load. Models and subscriptions
+      # register when their classes load, and tests load them lazily; other threads wait for the load. Calls made by
+      # the load itself, from a load hook, are not checked: the registry is not complete yet. A failed load is
+      # retried by the next check.
+      def loading_application?
         @loading.synchronize do
-          return if @application_loaded || @application_loading
+          return @application_loading if @application_loading || @application_loaded
 
           begin
             @application_loading = true
@@ -93,6 +94,7 @@ module Artery
           ensure
             @application_loading = false
           end
+          false
         end
       end
     end

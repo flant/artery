@@ -172,6 +172,12 @@ describe Artery::Permissions do
       it { is_expected.to eq(denied) }
     end
 
+    context 'when a requested subscription has a token after >' do
+      subject { permissions.permits?(:subscribe, 'sub.tail.>.events') }
+
+      it { is_expected.to be(false) }
+    end
+
     context 'when it subscribes' do
       subject { subscribed.keys.to_h { |name| [name, permissions.permits?(:subscribe, name)] } }
 
