@@ -69,13 +69,13 @@ describe Artery::Permissions do
   end
 
   describe '.generate' do
+    subject { described_class.generate { described_class.generating? } }
+
     before do
       allow(described_class).to receive(:load_application)
     end
 
-    it 'marks the generation while it runs' do
-      expect(described_class.generate { described_class.generating? }).to be(true)
-    end
+    it { is_expected.to be(true) }
 
     context 'when the generation fails' do
       before do
