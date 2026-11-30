@@ -68,6 +68,29 @@ describe Artery::Permissions do
     end
   end
 
+  describe '#dump' do
+    subject(:dumped) { JSON.parse(described_class.new.dump) }
+
+    it 'lists the service and its subjects' do
+      expect(dumped).to include('service' => 'test', 'publish' => include('test.source.*'),
+                                'subscribe' => include('_INBOX.test.>'))
+    end
+  end
+
+  describe '#diff' do
+    subject { described_class.new.diff(written) }
+
+    let(:written) { described_class.new.dump.sub('"test.source.*"', '"test.old.*"') }
+
+    it { is_expected.to eq(['+ publish test.source.*', '- publish test.old.*']) }
+
+    context 'without a written file' do
+      let(:written) { '' }
+
+      it { is_expected.to include('service: nil -> "test"', '+ subscribe _INBOX.test.>') }
+    end
+  end
+
   describe '#to_nats_user' do
     subject(:entry) { described_class.new.to_nats_user }
 

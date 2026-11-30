@@ -2,9 +2,10 @@
 
 module Artery
   # NATS subjects the service publishes to and subscribes to, derived from its models, subscriptions and
-  # declared outgoing routes. Call it after the application has been eager loaded.
+  # declared outgoing routes. Call it after the application has been eager loaded (`load_application`).
   class Permissions
     VARIABLE_NAME = /\A[A-Za-z_][A-Za-z0-9_]*\z/.freeze
+    FILE = 'config/artery_permissions.json'
 
     # A reference to a nats.conf variable, written unquoted.
     VariableReference = Struct.new(:name) do
@@ -33,8 +34,8 @@ module Artery
       end
 
       # Loads every model and declaration the worker loads, also those of engines and gems: the permissions are
-      # derived from them. Rails initializes rake tasks and tests without eager loading, and the flag alone does
-      # not show whether an application initialized earlier was loaded; loading again is a no-op.
+      # derived from them. Rails initializes rake tasks without eager loading, and the flag alone does not show
+      # whether an application initialized earlier was loaded; loading again is a no-op.
       def load_application
         return unless defined?(::Rails) && ::Rails.application
 
@@ -42,6 +43,14 @@ module Artery
         ActiveSupport.run_load_hooks(:before_eager_load, app) unless app.config.eager_load
         Zeitwerk::Loader.eager_load_all if defined?(Zeitwerk::Loader)
         app.config.eager_load_namespaces.each(&:eager_load!)
+      end
+
+      # The committed file with the permissions, written by `rake artery:permissions:dump` and read by the strict
+      # fake backend, so tests need not load the application.
+      def file
+        path = ENV.fetch('ARTERY_PERMISSIONS_FILE', nil).presence || FILE
+        root = defined?(::Rails) && ::Rails.application ? ::Rails.root : Pathname.pwd
+        root.join(path)
       end
     end
 
@@ -51,6 +60,24 @@ module Artery
 
     def permits?(operation, subject)
       public_send(operation).any? { |pattern| self.class.match?(pattern, subject.to_s) }
+    end
+
+    # The content of the permissions file: sorted, without secrets, so a change is reviewed as a diff.
+    def dump
+      "#{JSON.pretty_generate(service: service, publish: publish, subscribe: subscribe)}\n"
+    end
+
+    # How a written permissions file differs from the current permissions: lines it lacks (+) and has extra (-).
+    def diff(written)
+      written = written.present? ? JSON.parse(written) : {}
+      lines = written['service'] == service ? [] : ["service: #{written['service'].inspect} -> #{service.inspect}"]
+      %w[publish subscribe].each do |section|
+        current = public_send(section)
+        previous = Array(written[section])
+        lines += (current - previous).map { |route| "+ #{section} #{route}" }
+        lines += (previous - current).map { |route| "- #{section} #{route}" }
+      end
+      lines
     end
 
     # Replies go to the inboxes of the requesters: `_INBOX.>` covers the default prefixes, and an own prefix

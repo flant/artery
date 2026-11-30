@@ -92,21 +92,52 @@ describe Artery::Backends::Fake do
       it 'fails before the prepared reply is returned' do
         expect { make_request('bush.permission.effective_permissions') }.to raise_error(
           Artery::PermissionDenied,
-          'test has no permission to publish to bush.permission.effective_permissions: ' \
-          'declare the routes it requests or publishes directly with Artery.add_outgoing_routes'
+          'test has no permission to publish to bush.permission.effective_permissions: declare the routes it ' \
+          'requests or publishes directly with Artery.add_outgoing_routes, then rake artery:permissions:dump'
         )
       end
     end
 
-    context 'when it requests a declared route' do
+    context 'when it requests a route of the permissions file' do
+      subject { make_request('test.sources.get_all') }
+
+      before do
+        backend.reply('test.sources.get_all', sources: [])
+      end
+
+      it { is_expected.to eq('sources' => []) }
+    end
+
+    context 'when the test allows the route' do
       subject { make_request('bush.permission.effective_permissions') }
 
       before do
-        allow(Artery).to receive(:outgoing_routes).and_return(%w[bush.permission.effective_permissions])
+        allow_artery('bush.permission.*')
         backend.reply('bush.permission.effective_permissions', permissions: %w[read])
       end
 
       it { is_expected.to eq('permissions' => %w[read]) }
+    end
+
+    context 'when the test allows every call' do
+      before do
+        allow_artery(:all)
+      end
+
+      it 'publishes and subscribes anywhere' do
+        expect { [Artery.publish('the_new_run.issues.new', {}), backend.subscribe('bush.users.*')] }.not_to raise_error
+      end
+    end
+
+    context 'when the allowed routes are cleared' do
+      before do
+        allow_artery(:all)
+        backend.clear_allowed
+      end
+
+      it 'checks the calls again' do
+        expect { Artery.publish('the_new_run.issues.new', {}) }.to raise_error(Artery::PermissionDenied)
+      end
     end
 
     context 'when it publishes to a route it has not declared' do
@@ -133,87 +164,29 @@ describe Artery::Backends::Fake do
       end
     end
 
-    context 'when it checks permissions again' do
+    context 'when it checks a call' do
       before do
         allow(Artery::Permissions).to receive(:load_application)
         backend.publish('test.healthz.check')
-        backend.publish('test.healthz.check')
       end
 
-      it 'loads the application once' do
-        expect(Artery::Permissions).to have_received(:load_application).once
-      end
-    end
-
-    context 'when loading the application publishes' do
-      before do
-        allow(Artery::Permissions).to receive(:load_application) do
-          backend.publish('test.healthz.check')
-          backend.publish('test.healthz.check')
-        end
-      end
-
-      it 'does not load it again meanwhile' do
-        expect { backend.publish('test.healthz.check') }.not_to raise_error
+      it 'does not load the application' do
+        expect(Artery::Permissions).not_to have_received(:load_application)
       end
     end
 
-    context 'when another thread checks while the application loads' do
-      let(:started) { Concurrent::Event.new }
-      let(:release) { Concurrent::Event.new }
-      let(:loader) { Thread.new { backend.publish('test.healthz.check') } }
-      let(:checker) { Thread.new { backend.publish('late.route') } }
-
+    context 'without the permissions file' do
       before do
-        # The route is declared by the load, so a check that does not wait for it is denied.
-        allow(Artery).to receive(:outgoing_routes) { release.set? ? %w[late.route] : [] }
-        allow(Artery::Permissions).to receive(:load_application) do
-          started.set
-          release.wait
-        end
-        loader
-        wait_until { started.set? }
-        checker
-        wait_until { checker.stop? } # blocked on the load, or done
-        release.set
-      end
-
-      after do
-        release.set
-        loader.join
-      end
-
-      it 'waits for the load' do
-        expect { checker.value }.not_to raise_error
-      end
-    end
-
-    context 'when loading the application fails' do
-      before do
-        allow(Artery::Permissions).to receive(:load_application).and_raise(NameError)
-        backend.publish('test.healthz.check')
-      rescue NameError
-        allow(Artery::Permissions).to receive(:load_application)
-        backend.publish('test.healthz.check')
-      end
-
-      it 'loads it again on the next check' do
-        expect(Artery::Permissions).to have_received(:load_application).twice
-      end
-    end
-
-    context 'without a service name' do
-      before do
-        allow(Artery).to receive(:service_name?).and_return(false)
+        allow(Artery::Permissions).to receive(:file).and_return(Rails.root.join('config/missing.json'))
       end
 
       it 'fails when the backend is set up' do
-        expect { backend }.to raise_error(Artery::Error, /need Artery.service_name/)
+        expect { backend }.to raise_error(Artery::Error, /missing.json, written by rake artery:permissions:dump/)
       end
     end
   end
 
-  # A separate process with its own environment, where the models are loaded only by the strict backend itself.
+  # A separate process with its own environment.
   context 'with ARTERY_STRICT_PERMISSIONS=1 and the strict mode turned off in the configuration' do
     subject do
       Open3.capture2({ 'RAILS_ENV' => 'test', 'ARTERY_STRICT_PERMISSIONS' => '1' }, RbConfig.ruby, '-e', script,
@@ -226,7 +199,6 @@ describe Artery::Backends::Fake do
         Artery.backend_config[:strict_permissions] = false
         Artery.use_backend :fake
         Artery.backend.subscribe('test.source.*')
-        print Object.const_defined?(:Recipient, false) ? 'models loaded, ' : 'models not loaded, '
         begin
           Artery.backend.publish('the_new_run.issues.new')
         rescue Artery::PermissionDenied
@@ -235,27 +207,6 @@ describe Artery::Backends::Fake do
       RUBY
     end
 
-    it { is_expected.to match(['models loaded, publish denied', be_success]) }
-  end
-
-  context 'when a load hook publishes to a route of a model' do
-    subject do
-      Open3.capture2({ 'RAILS_ENV' => 'test' }, RbConfig.ruby, '-e', script, chdir: Rails.root.to_s)
-    end
-
-    let(:script) do
-      <<~RUBY
-        require './config/environment'
-        ActiveSupport.on_load(:before_eager_load) do
-          Artery.publish('test.source.create', {})
-          print 'published from the hook'
-        end
-        Artery.backend_config[:strict_permissions] = true
-        Artery.use_backend :fake
-        Artery.backend.publish('test.healthz.check')
-      RUBY
-    end
-
-    it { is_expected.to match(['published from the hook', be_success]) }
+    it { is_expected.to match(['publish denied', be_success]) }
   end
 end

@@ -5,7 +5,7 @@ module Artery
     # For the test environment. Requests get the replies prepared with `reply` and `time_out`, an empty one
     # otherwise. The strict mode, enabled by `strict_permissions` in `backend_config` or by
     # ARTERY_STRICT_PERMISSIONS=1, raises `Artery::PermissionDenied` for a request, publish or subscription the
-    # service has no permission for in `Artery::Permissions`, before a prepared reply is returned.
+    # permissions file does not allow, before a prepared reply is returned; `allow` lets a test make more calls.
     class Fake < Base
       HINTS = {
         publish: 'declare the routes it requests or publishes directly with Artery.add_outgoing_routes',
@@ -15,10 +15,8 @@ module Artery
       def initialize(config = {})
         super
         @replies = {}
-        @loading = Monitor.new
-        return if !strict_permissions? || Artery.service_name?
-
-        raise Error, 'Strict permissions of the fake backend need Artery.service_name'
+        @allowed = []
+        rules if strict_permissions?
       end
 
       def reply(route, data)
@@ -31,6 +29,15 @@ module Artery
 
       def clear_replies
         @replies.clear
+      end
+
+      # Allows calls to subjects matching these patterns, or every call with :all, until `clear_allowed`.
+      def allow(*patterns)
+        @allowed.concat(patterns.flatten)
+      end
+
+      def clear_allowed
+        @allowed.clear
       end
 
       # Either setting enables it, so the environment variable works whatever the configuration says.
@@ -71,31 +78,19 @@ module Artery
 
       def check_permission(operation, subject)
         return unless strict_permissions?
+        return if @allowed.any? { |pattern| pattern == :all || Permissions.match?(pattern.to_s, subject.to_s) }
+        return if rules.fetch(operation.to_s).any? { |pattern| Permissions.match?(pattern, subject.to_s) }
 
-        return if loading_application?
-        return if Permissions.new.permits?(operation, subject)
-
-        raise PermissionDenied, "#{Artery.service_name} has no permission to #{operation} to #{subject}: " \
-                                "#{HINTS.fetch(operation)}"
+        raise PermissionDenied, "#{rules['service']} has no permission to #{operation} to #{subject}: " \
+                                "#{HINTS.fetch(operation)}, then rake artery:permissions:dump"
       end
 
-      # Loads the application once and tells whether the call comes from that load. Models and subscriptions
-      # register when their classes load, and tests load them lazily; other threads wait for the load. Calls made by
-      # the load itself, from a load hook, are not checked: the registry is not complete yet. A failed load is
-      # retried by the next check.
-      def loading_application?
-        @loading.synchronize do
-          return @application_loading if @application_loading || @application_loaded
-
-          begin
-            @application_loading = true
-            Permissions.load_application
-            @application_loaded = true
-          ensure
-            @application_loading = false
-          end
-          false
-        end
+      # Read once, so the permissions do not change during a test run and the application need not be loaded.
+      def rules
+        @rules ||= JSON.parse(Permissions.file.read)
+      rescue SystemCallError, JSON::ParserError => e
+        raise Error, "Strict permissions of the fake backend need #{Permissions.file}, " \
+                     "written by rake artery:permissions:dump: #{e.message}"
       end
     end
   end

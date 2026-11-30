@@ -102,10 +102,13 @@ $ bundle exec rake "artery:permissions[EMERGENCY_CONTACT_PASSWORD_HASH]"
 
 ### Checking permissions in tests
 
+`rake artery:permissions:dump` writes the subjects of the service to `config/artery_permissions.json` (`ARTERY_PERMISSIONS_FILE` sets another path), and `rake artery:permissions:check` fails with the difference when the committed file is out of date, for example in CI. The file holds the same routes as the `nats.conf` entry, so a change to them, also one brought by an update of a gem, shows up as a diff.
+
 The `fake` backend answers requests without NATS: with the reply prepared for the route, or an empty one.
 
 ```ruby
 # spec/rails_helper.rb
+require 'artery/rspec'
 Artery.use_backend :fake
 
 # in a test
@@ -114,13 +117,15 @@ Artery.backend.time_out('bush.users.get')
 Artery.backend.clear_replies # after each test
 ```
 
-With `ARTERY_STRICT_PERMISSIONS=1`, or `strict_permissions: true` in `backend_config` before the backend is built, requests, publishes and subscriptions outside the permissions that `rake artery:permissions` prints raise `Artery::PermissionDenied`, before a prepared reply is returned. The first check loads the application, as the task does; `service_name` must be configured.
+With `ARTERY_STRICT_PERMISSIONS=1`, or `strict_permissions: true` in `backend_config`, requests, publishes and subscriptions outside the permissions file raise `Artery::PermissionDenied`, before a prepared reply is returned. The backend reads the file when it is built and fails if the file is missing; it does not load the application.
+
+`allow_artery('bush.users.*')` from `artery/rspec` allows calls to matching subjects for the current example, and `allow_artery(:all)` allows every call; prepared replies are unaffected.
 
 ```sh
 ARTERY_STRICT_PERMISSIONS=1 bundle exec rspec
 ```
 
-Only calls the tests reach are checked, and stubs of `Artery.request` bypass the backend and its check. Calls made from load hooks while the first check loads the application are not checked.
+Only calls the tests reach are checked, and stubs of `Artery.request` bypass the backend and its check.
 
 ## Publishing modes
 
