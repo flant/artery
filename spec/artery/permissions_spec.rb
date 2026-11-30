@@ -9,7 +9,7 @@ describe Artery::Permissions do
     instance_double(Artery::Subscription, uri: Artery::Routing.uri(service: :bush, model: :user, action: '*'),
                                           requested_routes: %w[bush.users.get_updates bush.users.get])
   end
-  let(:backend_config) { { inbox_prefix: '_INBOX.test' } }
+  let(:backend) { instance_double(Artery::Backends::NATSPure, inbox_prefix: '_INBOX.test') }
 
   before do
     stub_const('Artery::Check::ESSENTIAL_SERVICES', %w[billing])
@@ -18,7 +18,7 @@ describe Artery::Permissions do
                class_double(Recipient, artery_source_model?: false, artery_model_name: :recipient)],
       subscriptions: { get_subscription.uri => [get_subscription], watch_subscription.uri => [watch_subscription] },
       outgoing_routes: %w[license.licenses.daas_tokens test.healthz.check],
-      backend_config: backend_config
+      backend: backend
     )
   end
 
@@ -50,7 +50,7 @@ describe Artery::Permissions do
     end
 
     context 'with an own inbox prefix outside _INBOX' do
-      let(:backend_config) { { inbox_prefix: 'REPLIES.test' } }
+      let(:backend) { instance_double(Artery::Backends::NATSPure, inbox_prefix: 'REPLIES.test') }
 
       it { is_expected.to include('_INBOX.>', 'REPLIES.test.>') }
     end
@@ -62,11 +62,7 @@ describe Artery::Permissions do
     it { is_expected.to eq(%w[_INBOX.test.> bush.user.* test.healthz.check test.healthz.worker test.sources.get]) }
 
     context 'without inbox prefix' do
-      let(:backend_config) { {} }
-
-      before do
-        allow(Artery).to receive(:service_name?).and_return(false)
-      end
+      let(:backend) { instance_double(Artery::Backends::NATSPure, inbox_prefix: nil) }
 
       it { is_expected.to include('_INBOX.>') }
     end
@@ -92,6 +88,18 @@ describe Artery::Permissions do
       let(:written) { '' }
 
       it { is_expected.to include('service: nil -> "test"', '+ subscribe _INBOX.test.>') }
+    end
+
+    context 'with a route written twice' do
+      let(:written) { described_class.new.dump.sub('"_INBOX.>",', '"_INBOX.>", "_INBOX.>",') }
+
+      it { is_expected.to contain_exactly(start_with('line 4: ')) }
+    end
+
+    context 'with a broken file' do
+      let(:written) { '{' }
+
+      it { is_expected.to contain_exactly(start_with('line 2: ')) }
     end
   end
 

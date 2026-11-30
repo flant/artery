@@ -67,17 +67,19 @@ module Artery
       "#{JSON.pretty_generate(service: service, publish: publish, subscribe: subscribe)}\n"
     end
 
-    # How a written permissions file differs from the current permissions: lines it lacks (+) and has extra (-).
+    # How a written permissions file differs from the current permissions: routes it lacks (+) and has extra (-),
+    # or else its first line that differs from `dump`, as for a repeated route or a broken file.
     def diff(written)
-      written = written.present? ? JSON.parse(written) : {}
-      lines = written['service'] == service ? [] : ["service: #{written['service'].inspect} -> #{service.inspect}"]
+      parsed = written.present? ? JSON.parse(written) : {}
+      lines = parsed['service'] == service ? [] : ["service: #{parsed['service'].inspect} -> #{service.inspect}"]
       %w[publish subscribe].each do |section|
-        current = public_send(section)
-        previous = Array(written[section])
-        lines += (current - previous).map { |route| "+ #{section} #{route}" }
-        lines += (previous - current).map { |route| "- #{section} #{route}" }
+        previous = Array(parsed[section])
+        lines += (public_send(section) - previous).map { |route| "+ #{section} #{route}" }
+        lines += (previous - public_send(section)).map { |route| "- #{section} #{route}" }
       end
-      lines
+      lines.presence || first_difference(written)
+    rescue JSON::ParserError, TypeError
+      first_difference(written)
     end
 
     # Replies go to the inboxes of the requesters: `_INBOX.>` covers the default prefixes, and an own prefix
@@ -115,14 +117,20 @@ module Artery
 
     private
 
+    def first_difference(written)
+      expected = dump.lines(chomp: true)
+      found = written.lines(chomp: true)
+      index = expected.zip(found).index { |line, other| line != other } || expected.size
+      ["line #{index + 1}: #{expected[index].inspect} expected, #{found[index].inspect} found"]
+    end
+
     def subscriptions
       Artery.subscriptions || {}
     end
 
-    # nats-pure uses `_INBOX` when the backend names no prefix. Read from the configuration, as building the
-    # backend may need the permissions file being written.
+    # nats-pure uses `_INBOX` when the backend names no prefix.
     def inbox_prefix
-      Backends::Base.new(Artery.backend_config).inbox_prefix || '_INBOX'
+      Artery.backend.inbox_prefix || '_INBOX'
     end
 
     # Services whose health checks the service may request: itself, `Check::ESSENTIAL_SERVICES` (the default

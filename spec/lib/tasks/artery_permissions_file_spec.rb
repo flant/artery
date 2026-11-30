@@ -36,7 +36,7 @@ describe 'artery:permissions file tasks', type: :task do
 
     context 'with a route written twice' do
       let(:file) { Tempfile.create(%w[permissions .json]).path }
-      let(:report) { a_string_including('out of date', 'order, duplicates or formatting') }
+      let(:report) { a_string_including('out of date', 'line ') }
 
       before do
         File.write(file, committed.sub('"test.source.*",', '"test.source.*", "test.source.*",'))
@@ -67,11 +67,12 @@ describe 'artery:permissions file tasks', type: :task do
       it { is_expected.to eq(committed) }
     end
 
-    # The strict fake backend reads the file the task is about to write.
+    # The strict fake backend would read the file the task is about to write, also from a load hook.
     context 'with the strict fake backend selected' do
       let(:script) do
         <<~RUBY
           require './config/environment'
+          ActiveSupport.on_load(:before_eager_load) { Artery.publish('test.source.create', {}) }
           Artery.use_backend :fake
           Rails.application.load_tasks
           Rake::Task['artery:permissions:dump'].invoke

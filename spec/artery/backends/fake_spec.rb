@@ -8,11 +8,12 @@ describe Artery::Backends::Fake do
 
   let(:config) { {} }
 
+  # The examples use the permissions file of the dummy application and enable the strict mode themselves.
   around do |example|
-    strict = ENV.delete('ARTERY_STRICT_PERMISSIONS')
+    saved = %w[ARTERY_STRICT_PERMISSIONS ARTERY_PERMISSIONS_FILE].to_h { |name| [name, ENV.delete(name)] }
     example.run
   ensure
-    ENV['ARTERY_STRICT_PERMISSIONS'] = strict if strict
+    saved.each { |name, value| ENV[name] = value if value }
   end
 
   before do
@@ -151,23 +152,28 @@ describe Artery::Backends::Fake do
       end
     end
 
+    # An example run in a sandbox allows every call, publishes, and then replaces `Artery.backend`.
     context 'when an example that allowed every call ends' do
-      before do
-        fake = backend
+      let(:example_passed) do
+        allowed = backend
+        replacement = described_class.new
         RSpec::Mocks.with_temporary_scope do
           RSpec::Core::Sandbox.sandboxed do |config|
             Artery::RSpecHelpers.configure(config)
             RSpec.describe('an example') do
-              it('allows every call') do # rubocop:disable RSpec/NoExpectationExample -- the example under test
-                allow(Artery).to receive(:backend).and_return(fake)
+              it('publishes anywhere') do
+                allow(Artery).to receive(:backend).and_return(allowed)
                 allow_artery(:all)
+                expect { Artery.publish('the_new_run.issues.new', {}) }.not_to raise_error # rubocop:disable RSpec/ExpectInLet -- in the sandboxed example
+                allow(Artery).to receive(:backend).and_return(replacement)
               end
             end.run
           end
         end
       end
 
-      it 'checks the calls again' do
+      it 'checks the calls of its backend again', :aggregate_failures do
+        expect(example_passed).to be(true)
         expect { backend.publish('the_new_run.issues.new') }.to raise_error(Artery::PermissionDenied)
       end
     end
@@ -220,7 +226,24 @@ describe Artery::Backends::Fake do
       end
 
       it 'fails when the backend is set up' do
-        expect { backend }.to raise_error(Artery::Error, /no publish and subscribe lists/)
+        expect { backend }.to raise_error(Artery::Error, /no service with publish and subscribe lists/)
+      end
+    end
+
+    context 'with a permissions file listing something else than routes' do
+      let(:file) { Tempfile.create(%w[permissions .json]).path }
+
+      before do
+        File.write(file, '{"service": "test", "publish": [true], "subscribe": []}')
+        allow(Artery::Permissions).to receive(:file).and_return(Pathname(file))
+      end
+
+      after do
+        File.delete(file)
+      end
+
+      it 'fails when the backend is set up' do
+        expect { backend }.to raise_error(Artery::Error, /lists of routes/)
       end
     end
 
@@ -238,7 +261,8 @@ describe Artery::Backends::Fake do
   # A separate process with its own environment.
   context 'with ARTERY_STRICT_PERMISSIONS=1 and the strict mode turned off in the configuration' do
     subject do
-      Open3.capture2({ 'RAILS_ENV' => 'test', 'ARTERY_STRICT_PERMISSIONS' => '1' }, RbConfig.ruby, '-e', script,
+      Open3.capture2({ 'RAILS_ENV' => 'test', 'ARTERY_STRICT_PERMISSIONS' => '1', 'ARTERY_PERMISSIONS_FILE' => nil },
+                     RbConfig.ruby, '-e', script,
                      chdir: Rails.root.to_s)
     end
 

@@ -89,9 +89,10 @@ module Artery
       # Read once, so the permissions do not change during a test run and the application need not be loaded.
       def rules
         @rules ||= JSON.parse(Permissions.file.read).tap do |rules|
-          next if rules.is_a?(Hash) && rules.values_at('publish', 'subscribe').all?(Array)
+          next if rules.is_a?(Hash) && rules['service'].is_a?(String) &&
+                  rules.values_at('publish', 'subscribe').all? { |routes| routes.is_a?(Array) && routes.all?(String) }
 
-          raise JSON::ParserError, 'no publish and subscribe lists'
+          raise JSON::ParserError, 'no service with publish and subscribe lists of routes'
         end
       rescue SystemCallError, JSON::ParserError => e
         raise Error, "Strict permissions of the fake backend need #{Permissions.file}, " \
