@@ -68,6 +68,28 @@ describe Artery::Permissions do
     end
   end
 
+  describe '.generate' do
+    before do
+      allow(described_class).to receive(:load_application)
+    end
+
+    it 'marks the generation while it runs' do
+      expect(described_class.generate { described_class.generating? }).to be(true)
+    end
+
+    context 'when the generation fails' do
+      before do
+        described_class.generate { raise 'failed' }
+      rescue RuntimeError
+        nil
+      end
+
+      it 'resets the mark' do
+        expect(described_class).not_to be_generating
+      end
+    end
+  end
+
   describe '#dump' do
     subject(:dumped) { JSON.parse(described_class.new.dump) }
 
@@ -96,10 +118,22 @@ describe Artery::Permissions do
       it { is_expected.to contain_exactly(start_with('line 4: ')) }
     end
 
+    context 'with a file holding null' do
+      let(:written) { 'null' }
+
+      it { is_expected.to contain_exactly(start_with('line 1: ')) }
+    end
+
+    context 'without the last line break' do
+      let(:written) { described_class.new.dump.chomp }
+
+      it { is_expected.to contain_exactly(end_with('"}" found')) }
+    end
+
     context 'with a broken file' do
       let(:written) { '{' }
 
-      it { is_expected.to contain_exactly(start_with('line 2: ')) }
+      it { is_expected.to eq(['line 1: "{\\n" expected, "{" found']) }
     end
   end
 

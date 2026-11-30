@@ -76,15 +76,22 @@ describe 'artery:permissions file tasks', type: :task do
           Artery.use_backend :fake
           Rails.application.load_tasks
           Rake::Task['artery:permissions:dump'].invoke
+          begin
+            Artery.publish('the_new_run.issues.new', {})
+          rescue Artery::PermissionDenied
+            print 'checked again after the task'
+          end
         RUBY
       end
-
-      before do
+      let!(:output) do
         Open3.capture3(env.merge('ARTERY_STRICT_PERMISSIONS' => '1'), RbConfig.ruby, '-e', script,
-                       chdir: Rails.root.to_s)
+                       chdir: Rails.root.to_s).first
       end
 
-      it { is_expected.to eq(committed) }
+      it 'writes the file and checks the calls after the task', :aggregate_failures do
+        expect(File.read(file)).to eq(committed)
+        expect(output).to eq('checked again after the task')
+      end
     end
   end
 end

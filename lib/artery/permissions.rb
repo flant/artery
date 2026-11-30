@@ -49,6 +49,20 @@ module Artery
         app.config.eager_load_namespaces.each(&:eager_load!)
       end
 
+      # Loads the application and yields its permissions. Meanwhile the strict fake backend checks nothing, as it
+      # would read the file being written, also for a request made by a load hook.
+      def generate
+        @generating = true
+        load_application
+        yield new
+      ensure
+        @generating = false
+      end
+
+      def generating?
+        @generating
+      end
+
       # The committed file with the permissions, written by `rake artery:permissions:dump` and read by the strict
       # fake backend, so tests need not load the application.
       def file
@@ -71,6 +85,8 @@ module Artery
     # or else its first line that differs from `dump`, as for a repeated route or a broken file.
     def diff(written)
       parsed = written.present? ? JSON.parse(written) : {}
+      return first_difference(written) unless parsed.is_a?(Hash)
+
       lines = parsed['service'] == service ? [] : ["service: #{parsed['service'].inspect} -> #{service.inspect}"]
       %w[publish subscribe].each do |section|
         previous = Array(parsed[section])
@@ -118,8 +134,8 @@ module Artery
     private
 
     def first_difference(written)
-      expected = dump.lines(chomp: true)
-      found = written.lines(chomp: true)
+      expected = dump.lines
+      found = written.lines
       index = expected.zip(found).index { |line, other| line != other } || expected.size
       ["line #{index + 1}: #{expected[index].inspect} expected, #{found[index].inspect} found"]
     end

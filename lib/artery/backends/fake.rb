@@ -43,6 +43,8 @@ module Artery
 
       # Either setting enables it, so the environment variable works whatever the configuration says.
       def strict_permissions?
+        return false if Permissions.generating?
+
         [config[:strict_permissions], ENV.fetch('ARTERY_STRICT_PERMISSIONS', nil)].any? do |value|
           value.to_s.in?(%w[1 true])
         end

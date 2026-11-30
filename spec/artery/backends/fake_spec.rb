@@ -161,11 +161,17 @@ describe Artery::Backends::Fake do
           RSpec::Core::Sandbox.sandboxed do |config|
             Artery::RSpecHelpers.configure(config)
             RSpec.describe('an example') do
-              it('publishes anywhere') do
+              before do
                 allow(Artery).to receive(:backend).and_return(allowed)
                 allow_artery(:all)
-                expect { Artery.publish('the_new_run.issues.new', {}) }.not_to raise_error # rubocop:disable RSpec/ExpectInLet -- in the sandboxed example
+              end
+
+              after do
                 allow(Artery).to receive(:backend).and_return(replacement)
+              end
+
+              it('publishes anywhere') do
+                expect { Artery.publish('the_new_run.issues.new', {}) }.not_to raise_error # rubocop:disable RSpec/ExpectInLet -- in the sandboxed example
               end
             end.run
           end
@@ -199,6 +205,27 @@ describe Artery::Backends::Fake do
     context 'when it subscribes to a route of no subscription' do
       it 'fails with a hint' do
         expect { backend.subscribe('bush.users.*') }.to raise_error(Artery::PermissionDenied, /artery_watch_model/)
+      end
+    end
+
+    context 'when the permissions are being generated' do
+      before do
+        allow(Artery::Permissions).to receive(:load_application)
+      end
+
+      it 'checks nothing' do
+        expect { Artery::Permissions.generate { backend.publish('the_new_run.issues.new') } }.not_to raise_error
+      end
+    end
+
+    context 'when the permissions have been generated' do
+      before do
+        allow(Artery::Permissions).to receive(:load_application)
+        Artery::Permissions.generate { backend }
+      end
+
+      it 'checks the calls again' do
+        expect { backend.publish('the_new_run.issues.new') }.to raise_error(Artery::PermissionDenied)
       end
     end
 
