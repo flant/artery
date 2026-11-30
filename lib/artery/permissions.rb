@@ -19,6 +19,10 @@ module Artery
       # one or more; wildcards of the subject itself, as in a subscription, count as plain tokens. An empty subject
       # or pattern, one with an empty token or with `>` before its end matches nothing: nats-server rejects such a
       # pattern in its configuration and such a subscription as an invalid subject.
+      def permitted?(patterns, subject)
+        patterns.any? { |pattern| match?(pattern.to_s, subject.to_s) }
+      end
+
       def match?(pattern, subject)
         pattern_tokens = pattern.split('.', -1)
         subject_tokens = subject.split('.', -1)
@@ -56,10 +60,6 @@ module Artery
 
     def service
       Artery.service_name.to_s
-    end
-
-    def permits?(operation, subject)
-      public_send(operation).any? { |pattern| self.class.match?(pattern, subject.to_s) }
     end
 
     # The content of the permissions file: sorted, without secrets, so a change is reviewed as a diff.
@@ -119,9 +119,10 @@ module Artery
       Artery.subscriptions || {}
     end
 
-    # nats-pure uses `_INBOX` when the backend names no prefix.
+    # nats-pure uses `_INBOX` when the backend names no prefix. Read from the configuration, as building the
+    # backend may need the permissions file being written.
     def inbox_prefix
-      Artery.backend.inbox_prefix || '_INBOX'
+      Backends::Base.new(Artery.backend_config).inbox_prefix || '_INBOX'
     end
 
     # Services whose health checks the service may request: itself, `Check::ESSENTIAL_SERVICES` (the default

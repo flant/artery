@@ -119,7 +119,7 @@ Artery.backend.clear_replies # after each test
 
 With `ARTERY_STRICT_PERMISSIONS=1`, or `strict_permissions: true` in `backend_config`, requests, publishes and subscriptions outside the permissions file raise `Artery::PermissionDenied`, before a prepared reply is returned. The backend reads the file when it is built and fails if the file is missing; it does not load the application.
 
-`allow_artery('bush.users.*')` from `artery/rspec` allows calls to matching subjects for the current example, and `allow_artery(:all)` allows every call; prepared replies are unaffected.
+`allow_artery('bush.users.*')` from `artery/rspec` allows requests and publishes to matching subjects for the current example, and `allow_artery(:all)` allows every call; prepared replies are unaffected.
 
 ```sh
 ARTERY_STRICT_PERMISSIONS=1 bundle exec rspec

@@ -31,7 +31,8 @@ module Artery
         @replies.clear
       end
 
-      # Allows calls to subjects matching these patterns, or every call with :all, until `clear_allowed`.
+      # Allows requests and publishes to subjects matching these patterns, or every call with :all, until
+      # `clear_allowed`.
       def allow(*patterns)
         @allowed.concat(patterns.flatten)
       end
@@ -78,8 +79,8 @@ module Artery
 
       def check_permission(operation, subject)
         return unless strict_permissions?
-        return if @allowed.any? { |pattern| pattern == :all || Permissions.match?(pattern.to_s, subject.to_s) }
-        return if rules.fetch(operation.to_s).any? { |pattern| Permissions.match?(pattern, subject.to_s) }
+        return if @allowed.include?(:all) || (operation == :publish && Permissions.permitted?(@allowed, subject))
+        return if Permissions.permitted?(rules.fetch(operation.to_s), subject)
 
         raise PermissionDenied, "#{rules['service']} has no permission to #{operation} to #{subject}: " \
                                 "#{HINTS.fetch(operation)}, then rake artery:permissions:dump"
@@ -87,7 +88,11 @@ module Artery
 
       # Read once, so the permissions do not change during a test run and the application need not be loaded.
       def rules
-        @rules ||= JSON.parse(Permissions.file.read)
+        @rules ||= JSON.parse(Permissions.file.read).tap do |rules|
+          next if rules.is_a?(Hash) && rules.values_at('publish', 'subscribe').all?(Array)
+
+          raise JSON::ParserError, 'no publish and subscribe lists'
+        end
       rescue SystemCallError, JSON::ParserError => e
         raise Error, "Strict permissions of the fake backend need #{Permissions.file}, " \
                      "written by rake artery:permissions:dump: #{e.message}"

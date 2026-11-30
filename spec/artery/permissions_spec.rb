@@ -9,7 +9,7 @@ describe Artery::Permissions do
     instance_double(Artery::Subscription, uri: Artery::Routing.uri(service: :bush, model: :user, action: '*'),
                                           requested_routes: %w[bush.users.get_updates bush.users.get])
   end
-  let(:backend) { instance_double(Artery::Backends::NATSPure, inbox_prefix: '_INBOX.test') }
+  let(:backend_config) { { inbox_prefix: '_INBOX.test' } }
 
   before do
     stub_const('Artery::Check::ESSENTIAL_SERVICES', %w[billing])
@@ -18,7 +18,7 @@ describe Artery::Permissions do
                class_double(Recipient, artery_source_model?: false, artery_model_name: :recipient)],
       subscriptions: { get_subscription.uri => [get_subscription], watch_subscription.uri => [watch_subscription] },
       outgoing_routes: %w[license.licenses.daas_tokens test.healthz.check],
-      backend: backend
+      backend_config: backend_config
     )
   end
 
@@ -50,7 +50,7 @@ describe Artery::Permissions do
     end
 
     context 'with an own inbox prefix outside _INBOX' do
-      let(:backend) { instance_double(Artery::Backends::NATSPure, inbox_prefix: 'REPLIES.test') }
+      let(:backend_config) { { inbox_prefix: 'REPLIES.test' } }
 
       it { is_expected.to include('_INBOX.>', 'REPLIES.test.>') }
     end
@@ -62,7 +62,11 @@ describe Artery::Permissions do
     it { is_expected.to eq(%w[_INBOX.test.> bush.user.* test.healthz.check test.healthz.worker test.sources.get]) }
 
     context 'without inbox prefix' do
-      let(:backend) { instance_double(Artery::Backends::NATSPure, inbox_prefix: nil) }
+      let(:backend_config) { {} }
+
+      before do
+        allow(Artery).to receive(:service_name?).and_return(false)
+      end
 
       it { is_expected.to include('_INBOX.>') }
     end
@@ -138,18 +142,13 @@ describe Artery::Permissions do
     end
   end
 
-  describe '#permits?' do
-    let(:permissions) { described_class.new }
-
-    # The permissions of a user; the tables below are what nats-server 2.14.10 allowed and denied it.
-    before do
-      allow(permissions).to receive_messages(publish: %w[exact.subject one.* tail.> mid.*.end *.lead],
-                                             subscribe: %w[sub.exact sub.one.* sub.tail.> sub.*.mid])
-    end
+  describe '.permitted?' do
+    # The permissions of a user and what nats-server 2.14.10 allowed and denied it.
 
     context 'when it publishes' do
-      subject { published.keys.to_h { |name| [name, permissions.permits?(:publish, name)] } }
+      subject { published.keys.to_h { |name| [name, described_class.permitted?(publish, name)] } }
 
+      let(:publish) { %w[exact.subject one.* tail.> mid.*.end *.lead] }
       let(:published) do
         {
           'exact.subject' => true,
@@ -180,7 +179,7 @@ describe Artery::Permissions do
     context 'when a declared pattern is malformed' do
       subject do
         denied.keys.to_h do |name|
-          [name, permissions.permits?(:publish, name)]
+          [name, described_class.permitted?(publish, name)]
         end
       end
 
@@ -188,22 +187,21 @@ describe Artery::Permissions do
         { 'orders.events.write' => false, 'orders.events.read' => false, 'orders.events' => false, '' => false }
       end
 
-      before do
-        allow(permissions).to receive(:publish).and_return(['orders.>.read', 'orders.events.', ''])
-      end
+      let(:publish) { ['orders.>.read', 'orders.events.', ''] }
 
       it { is_expected.to eq(denied) }
     end
 
     context 'when a requested subscription has a token after >' do
-      subject { permissions.permits?(:subscribe, 'sub.tail.>.events') }
+      subject { described_class.permitted?(%w[sub.tail.>], 'sub.tail.>.events') }
 
       it { is_expected.to be(false) }
     end
 
     context 'when it subscribes' do
-      subject { subscribed.keys.to_h { |name| [name, permissions.permits?(:subscribe, name)] } }
+      subject { subscribed.keys.to_h { |name| [name, described_class.permitted?(subscribe, name)] } }
 
+      let(:subscribe) { %w[sub.exact sub.one.* sub.tail.> sub.*.mid] }
       let(:subscribed) do
         {
           'sub.exact' => true,

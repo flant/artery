@@ -19,8 +19,12 @@ namespace :artery do
     task check: :environment do
       Artery::Permissions.load_application
       file = Artery::Permissions.file
-      diff = Artery::Permissions.new.diff(file.exist? ? file.read : '')
-      abort "#{file} is out of date, run rake artery:permissions:dump:\n#{diff.join("\n")}" if diff.any?
+      permissions = Artery::Permissions.new
+      written = file.exist? ? file.read : ''
+      next if written == permissions.dump
+
+      diff = permissions.diff(written).presence || ['order, duplicates or formatting']
+      abort "#{file} is out of date, run rake artery:permissions:dump:\n#{diff.join("\n")}"
     end
   end
 end

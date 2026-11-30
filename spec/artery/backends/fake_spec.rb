@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'open3'
+require 'rspec/core/sandbox'
 
 describe Artery::Backends::Fake do
   subject(:backend) { described_class.new(config) }
@@ -140,6 +141,37 @@ describe Artery::Backends::Fake do
       end
     end
 
+    context 'when the test allows a route the service subscribes to' do
+      before do
+        allow_artery('bush.users.*')
+      end
+
+      it 'still checks the subscription' do
+        expect { backend.subscribe('bush.users.*') }.to raise_error(Artery::PermissionDenied, /subscribe/)
+      end
+    end
+
+    context 'when an example that allowed every call ends' do
+      before do
+        fake = backend
+        RSpec::Mocks.with_temporary_scope do
+          RSpec::Core::Sandbox.sandboxed do |config|
+            Artery::RSpecHelpers.configure(config)
+            RSpec.describe('an example') do
+              it('allows every call') do # rubocop:disable RSpec/NoExpectationExample -- the example under test
+                allow(Artery).to receive(:backend).and_return(fake)
+                allow_artery(:all)
+              end
+            end.run
+          end
+        end
+      end
+
+      it 'checks the calls again' do
+        expect { backend.publish('the_new_run.issues.new') }.to raise_error(Artery::PermissionDenied)
+      end
+    end
+
     context 'when it publishes to a route it has not declared' do
       it 'fails' do
         expect { Artery.publish('the_new_run.issues.new', {}) }.to raise_error(Artery::PermissionDenied, /publish/)
@@ -172,6 +204,23 @@ describe Artery::Backends::Fake do
 
       it 'does not load the application' do
         expect(Artery::Permissions).not_to have_received(:load_application)
+      end
+    end
+
+    context 'with a permissions file without rules' do
+      let(:file) { Tempfile.create(%w[permissions .json]).path }
+
+      before do
+        File.write(file, '{}')
+        allow(Artery::Permissions).to receive(:file).and_return(Pathname(file))
+      end
+
+      after do
+        File.delete(file)
+      end
+
+      it 'fails when the backend is set up' do
+        expect { backend }.to raise_error(Artery::Error, /no publish and subscribe lists/)
       end
     end
 

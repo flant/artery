@@ -4,7 +4,11 @@ require 'open3'
 
 # Separate processes, so the models are loaded only by the eager loading of the tasks themselves.
 describe 'artery:permissions file tasks', type: :task do
-  let(:env) { { 'RAILS_ENV' => 'test', 'ARTERY_INBOX_PREFIX' => nil, 'ARTERY_PERMISSIONS_FILE' => file } }
+  let(:env) do
+    { 'RAILS_ENV' => 'test', 'ARTERY_INBOX_PREFIX' => nil, 'ARTERY_CHECK_ESSENTIAL_SERVICES' => nil,
+      'ARTERY_PERMISSIONS_FILE' => file }
+  end
+  let(:committed) { Rails.root.join(Artery::Permissions::FILE).read }
 
   describe 'artery:permissions:check' do
     subject { Open3.capture3(env, RbConfig.ruby, '-S', 'rake', 'artery:permissions:check', chdir: Rails.root.to_s) }
@@ -20,7 +24,22 @@ describe 'artery:permissions file tasks', type: :task do
       let(:report) { a_string_including('out of date', '+ publish test.source.*') }
 
       before do
-        File.write(file, Rails.root.join(Artery::Permissions::FILE).read.sub('"test.source.*"', '"test.old.*"'))
+        File.write(file, committed.sub('"test.source.*"', '"test.old.*"'))
+      end
+
+      after do
+        File.delete(file)
+      end
+
+      it { is_expected.to match(['', report, have_attributes(success?: false)]) }
+    end
+
+    context 'with a route written twice' do
+      let(:file) { Tempfile.create(%w[permissions .json]).path }
+      let(:report) { a_string_including('out of date', 'order, duplicates or formatting') }
+
+      before do
+        File.write(file, committed.sub('"test.source.*",', '"test.source.*", "test.source.*",'))
       end
 
       after do
@@ -34,16 +53,37 @@ describe 'artery:permissions file tasks', type: :task do
   describe 'artery:permissions:dump' do
     subject { File.read(file) }
 
-    let(:file) { Tempfile.create(%w[permissions .json]).path }
-
-    before do
-      Open3.capture3(env, RbConfig.ruby, '-S', 'rake', 'artery:permissions:dump', chdir: Rails.root.to_s)
-    end
+    let(:file) { Dir::Tmpname.create(%w[permissions .json]) { nil } }
 
     after do
       File.delete(file)
     end
 
-    it { is_expected.to eq(Rails.root.join(Artery::Permissions::FILE).read) }
+    context 'with the default backend' do
+      before do
+        Open3.capture3(env, RbConfig.ruby, '-S', 'rake', 'artery:permissions:dump', chdir: Rails.root.to_s)
+      end
+
+      it { is_expected.to eq(committed) }
+    end
+
+    # The strict fake backend reads the file the task is about to write.
+    context 'with the strict fake backend selected' do
+      let(:script) do
+        <<~RUBY
+          require './config/environment'
+          Artery.use_backend :fake
+          Rails.application.load_tasks
+          Rake::Task['artery:permissions:dump'].invoke
+        RUBY
+      end
+
+      before do
+        Open3.capture3(env.merge('ARTERY_STRICT_PERMISSIONS' => '1'), RbConfig.ruby, '-e', script,
+                       chdir: Rails.root.to_s)
+      end
+
+      it { is_expected.to eq(committed) }
+    end
   end
 end
