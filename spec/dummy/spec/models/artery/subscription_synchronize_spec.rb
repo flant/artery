@@ -96,10 +96,52 @@ RSpec.describe Artery::Subscription, '#synchronize!' do
       it { is_expected.to be(true) }
     end
 
-    context 'when the source sends the last page of updates' do
+    context 'when nobody listens on the route' do
+      let(:response) { ->(handler) { handler.call(:error, Artery::NoRespondersError.new('No responders')) } }
+
+      it { is_expected.to be(false) }
+    end
+
+    context 'when the request times out' do
+      let(:response) { ->(handler) { handler.call(:error, Artery::TimeoutError.new) } }
+
+      it { is_expected.to be(false) }
+    end
+
+    context 'when the source replies with an error' do
+      let(:response) { ->(handler) { handler.call(:error, Artery::RequestError.new(nil, { error: 'internal_error' })) } }
+
+      it { is_expected.to be(false) }
+    end
+
+    context 'when handling the response fails' do
+      let(:response) { ->(handler) { handler.call(:success, { _index: 5 }) } }
+
+      it { is_expected.to be(false) }
+    end
+
+    context 'when the response is in a wrong format' do
+      before do
+        allow(Artery).to receive(:request).and_call_original
+        allow(Artery.backend).to receive(:request).and_yield('not json')
+      end
+
+      it { is_expected.to be(false) }
+    end
+
+    context 'when the subscription is on the service itself' do
+      before { allow(Artery).to receive(:service_name).and_return(:test) }
+
+      it { is_expected.to be(true) }
+    end
+
+    context 'when it receives updates' do
+      let(:update) { { uuid: 'abc', action: 'create', _index: 4 } }
+      let(:enrichment) { ->(handler) { handler.call(:success, { uuid: 'abc', name: 'Source' }) } }
       let(:responses) do
         [
-          ->(handler) { handler.call(:success, { _index: 4, updates: [], _continue: true }) },
+          ->(handler) { handler.call(:success, { _index: 4, updates: [update], _continue: true }) },
+          enrichment,
           ->(handler) { handler.call(:success, { _index: 5, updates: [] }) }
         ]
       end
@@ -111,36 +153,18 @@ RSpec.describe Artery::Subscription, '#synchronize!' do
       end
 
       it { is_expected.to be(true) }
-    end
 
-    {
-      'nobody listens on the route' => Artery::NoRespondersError.new('No responders for test.sources.get_all'),
-      'the request times out' => Artery::TimeoutError.new,
-      'the source replies with an error' => Artery::RequestError.new(nil, { error: 'internal_error' })
-    }.each do |condition, error|
-      context "when #{condition}" do
-        let(:response) { ->(handler) { handler.call(:error, error) } }
+      context 'when the attributes of an update cannot be requested' do
+        let(:enrichment) { ->(handler) { handler.call(:error, Artery::TimeoutError.new) } }
 
         it { is_expected.to be(false) }
       end
-    end
 
-    context 'when handling the response fails' do
-      let(:response) { ->(handler) { handler.call(:success, { _index: 5 }) } }
+      context 'when the source has no such object' do
+        let(:enrichment) { ->(handler) { handler.call(:error, Artery::RequestError.new(nil, { error: 'not_found' })) } }
 
-      it { is_expected.to be(false) }
-    end
-
-    context 'when the response is in a wrong format' do
-      let(:response) { ->(_handler) {} }
-
-      it { is_expected.to be(false) }
-    end
-
-    context 'when the subscription is on the service itself' do
-      before { allow(Artery).to receive(:service_name).and_return(:test) }
-
-      it { is_expected.to be(true) }
+        it { is_expected.to be(true) }
+      end
     end
   end
 

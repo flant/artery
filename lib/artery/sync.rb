@@ -31,13 +31,15 @@ module Artery
     def self.run(subscriptions)
       sync_id = SecureRandom.hex
       Artery.logger.tagged('Sync', sync_id) do
-        failed = Artery::Sync.new(sync_id).execute(subscriptions, continue_on_error: true)
+        failed = begin
+          Artery::Sync.new(sync_id).execute(subscriptions, continue_on_error: true)
+        ensure
+          Artery.clear_synchronizing_subscriptions!
+        end
         if failed.any?
           Artery.logger.error "Synchronization failed: #{failed.map { |s| "<#{s.subscriber}> [#{s.uri}]" }.join(', ')}"
         end
         failed.empty?
-      ensure
-        Artery.clear_synchronizing_subscriptions!
       end
     end
 
@@ -48,9 +50,16 @@ module Artery
     rescue StandardError => e
       raise unless continue_on_error
 
-      Artery.handle_error Error.new("Synchronization of <#{subscription.subscriber}> [#{subscription.uri}] failed: " \
-                                    "#{e.inspect}", original_exception: e)
+      report(Error.new("Synchronization of <#{subscription.subscriber}> [#{subscription.uri}] failed: #{e.inspect}",
+                       original_exception: e))
       false
+    end
+
+    # A failing error handler must not stop the synchronization of the other subscriptions.
+    def report(error)
+      Artery.handle_error error
+    rescue StandardError => e
+      Artery.logger.error "Failed to report #{error.message}: #{e.inspect}"
     end
   end
 end

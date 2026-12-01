@@ -96,10 +96,11 @@ module Artery
 
       def receive_updates
         synchronization_in_progress!
+        skipped = []
 
         reset_synchronization_on_failure do
           Artery::Instrumentation.instrument(:sync, stage: :receive_updates, route: uri.to_route) do
-            receive_until_done { receive_updates_once }
+            receive_until_done { receive_updates_once(skipped) } && skipped.empty?
           end
         end
       end
@@ -240,7 +241,8 @@ module Artery
         status
       end
 
-      def receive_updates_once # rubocop:disable Metrics/AbcSize
+      # Adds to skipped the updates whose attributes could not be requested or handled.
+      def receive_updates_once(skipped) # rubocop:disable Metrics/AbcSize
         status = nil
         updates_uri = uri.request_uri(:get_updates)
         updates_data = {
@@ -259,10 +261,7 @@ module Artery
           on.success do |data|
             updates = data[:updates].map(&:with_indifferent_access)
             synchronization_transaction do
-              updates.sort_by { |u| u[:_index] }.each do |update|
-                from = Routing.uri(service: uri.service, model: uri.model, action: update.delete(:action)).to_route
-                handle(IncomingMessage.new(self, update, nil, from, from_updates: true))
-              end
+              skipped.concat(handle_updates(updates))
 
               update_info_by_message! IncomingMessage.new(self, data, nil, updates_uri.to_route)
             end
@@ -292,6 +291,15 @@ module Artery
           end
         end
         status
+      end
+
+      # Returns the updates whose attributes could not be requested or handled.
+      def handle_updates(updates)
+        messages = updates.sort_by { |u| u[:_index] }.map do |update|
+          from = Routing.uri(service: uri.service, model: uri.model, action: update.delete(:action)).to_route
+          IncomingMessage.new(self, update, nil, from, from_updates: true).tap { |message| handle(message) }
+        end
+        messages.select(&:enrich_failed?)
       end
 
       def reset_latest_index!

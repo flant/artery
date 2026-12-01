@@ -35,7 +35,7 @@ An explicit success or error reply takes precedence over this fallback. If all h
 
 ## Synchronization
 
-`artery-sync [service ...]` synchronizes the subscriptions with `synchronize` or `synchronize_updates`, all of them or only those on the given services. A failed synchronization is reported through the error handler, and the rest still run: a request that times out, finds no responders or gets an error reply, a response in a wrong format, or an exception while handling it.
+`artery-sync [service ...]` synchronizes the subscriptions with `synchronize` or `synchronize_updates`, all of them or only those on the given services. A failed synchronization is reported through the error handler, and the rest still run: a request that times out, finds no responders or gets an error reply, a response in a wrong format, or an exception while handling it, including the request for the attributes of an update. A synchronization of updates still moves past an update it could not handle.
 
 If any synchronization failed, the command ends with the log line `Synchronization failed: <Subscriber> [route], ...` and exits with status 1, so a CronJob running it is marked as failed. Otherwise it exits with 0, also when there is nothing to synchronize or another process is synchronizing a subscription.
 
