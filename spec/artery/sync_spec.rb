@@ -83,11 +83,16 @@ describe Artery::Sync do
       end
 
       around do |example|
+        defined = Artery.instance_variable_defined?(:@logger)
         saved = Artery.instance_variable_get(:@logger)
         Artery.instance_variable_set(:@logger, nil)
         example.run
       ensure
-        Artery.instance_variable_set(:@logger, saved)
+        if defined
+          Artery.instance_variable_set(:@logger, saved)
+        else
+          Artery.remove_instance_variable(:@logger)
+        end
       end
 
       before do
