@@ -31,7 +31,8 @@ module Artery
         end
 
         def logger
-          @logger || (self.logger = defined?(Rails) ? Rails.logger : Logger.new($stdout))
+          self.logger = defined?(Rails) ? Rails.logger : Logger.new($stdout) unless @logger
+          @logger
         end
 
         def logger=(logger)

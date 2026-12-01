@@ -70,13 +70,16 @@ module Artery
         info.update! synchronization_page: page
       end
 
+      # Returns false when the synchronization did not complete. The failure is reported to Artery.handle_error.
       def synchronize!
-        return if uri.service == Artery.service_name || synchronization_in_progress?
+        return true if uri.service == Artery.service_name || synchronization_in_progress?
 
         if !new? && synchronize_updates?
           receive_updates
         elsif new? && synchronize?
           receive_all
+        else
+          true
         end
       end
 
@@ -86,17 +89,18 @@ module Artery
         reset_synchronization_on_failure do
           Artery::Instrumentation.instrument(:sync, stage: :receive_all, route: uri.to_route) do
             reset_latest_index!
-            while receive_all_once == :continue; end
+            receive_until_done { receive_all_once }
           end
         end
       end
 
       def receive_updates
         synchronization_in_progress!
+        complete = true
 
         reset_synchronization_on_failure do
           Artery::Instrumentation.instrument(:sync, stage: :receive_updates, route: uri.to_route) do
-            while receive_updates_once == :continue; end
+            receive_until_done { receive_updates_once { complete = false } } && complete
           end
         end
       end
@@ -174,8 +178,16 @@ module Artery
         raise
       end
 
+      # Repeats the request while the source has more to send. False when a request failed, its response was in a
+      # wrong format or handling it failed.
+      def receive_until_done # rubocop:disable Naming/PredicateMethod
+        status = yield
+        status = yield while status == :continue
+        status == :done
+      end
+
       def receive_all_once # rubocop:disable Metrics/AbcSize
-        should_continue = false
+        status = nil
         all_uri = uri.request_uri(:get_all)
 
         page = info.synchronization_page ? info.synchronization_page + 1 : 0 if synchronization_per_page
@@ -198,11 +210,12 @@ module Artery
             if synchronization_per_page && objects.any?
               synchronization_page_update!(page)
               Artery::Instrumentation.instrument(:sync, stage: :page, route: all_uri.to_route, page: page)
-              should_continue = true
+              status = :continue
             else
               synchronization_page_update!(nil) if synchronization_per_page
               synchronization_in_progress!(false)
               update_info_by_message!(IncomingMessage.new(self, data, nil, all_uri.to_route))
+              status = :done
             end
           rescue Exception => e
             synchronization_in_progress!(false)
@@ -225,11 +238,12 @@ module Artery
             Artery.handle_error error
           end
         end
-        :continue if should_continue
+        status
       end
 
+      # Calls the block when the attributes of an update could not be requested or handled.
       def receive_updates_once # rubocop:disable Metrics/AbcSize
-        should_continue = false
+        status = nil
         updates_uri = uri.request_uri(:get_updates)
         updates_data = {
           after_index: latest_message_index
@@ -247,19 +261,17 @@ module Artery
           on.success do |data|
             updates = data[:updates].map(&:with_indifferent_access)
             synchronization_transaction do
-              updates.sort_by { |u| u[:_index] }.each do |update|
-                from = Routing.uri(service: uri.service, model: uri.model, action: update.delete(:action)).to_route
-                handle(IncomingMessage.new(self, update, nil, from, from_updates: true))
-              end
+              yield unless handle_updates(updates)
 
               update_info_by_message! IncomingMessage.new(self, data, nil, updates_uri.to_route)
             end
 
             if data[:_continue]
               Artery::Instrumentation.instrument(:sync, stage: :continue)
-              should_continue = true
+              status = :continue
             else
               synchronization_in_progress!(false)
+              status = :done
             end
           rescue Exception => e
             synchronization_in_progress!(false)
@@ -278,7 +290,18 @@ module Artery
                                           **e.artery_context)
           end
         end
-        :continue if should_continue
+        status
+      end
+
+      # Returns false when the attributes of an update could not be requested or handled.
+      def handle_updates(updates) # rubocop:disable Naming/PredicateMethod
+        handled = updates.sort_by { |u| u[:_index] }.map do |update|
+          from = Routing.uri(service: uri.service, model: uri.model, action: update.delete(:action)).to_route
+          message = IncomingMessage.new(self, update, nil, from, from_updates: true)
+          handle(message)
+          !message.enrich_failed?
+        end
+        handled.all?
       end
 
       def reset_latest_index!

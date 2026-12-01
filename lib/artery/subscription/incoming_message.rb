@@ -39,6 +39,11 @@ module Artery
         data[:updated_by_service].to_s == Artery.service_name.to_s
       end
 
+      # True when the attributes could not be requested or handled. The failure is reported to Artery.handle_error.
+      def enrich_failed?
+        @enrich_failed
+      end
+
       def enrich_data # rubocop:disable Metrics/AbcSize
         # NO enrich needed as we already have message with attributes
         if @attributes
@@ -46,6 +51,7 @@ module Artery
           return
         end
 
+        @enrich_failed = true
         get_uri = from_uri.request_uri(:get)
         get_data = {
           uuid: data[:uuid],
@@ -55,6 +61,7 @@ module Artery
         Artery.request get_uri.to_route, get_data do |on|
           on.success do |attributes|
             yield attributes
+            @enrich_failed = false
           rescue Exception => e # rubocop:disable Lint/RescueException
             error = Error.new("Error in subscription handler: #{e.inspect}",
                               original_exception: e,
@@ -71,6 +78,7 @@ module Artery
           on.error do |e|
             if e.message == 'not_found'
               yield(:not_found)
+              @enrich_failed = false
             else
               error = Error.new(
                 "Failed to get #{get_uri.model} from #{get_uri.service} with uuid='#{data[:uuid]}': #{e.message}",
