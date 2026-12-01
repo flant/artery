@@ -125,6 +125,8 @@ With `ARTERY_STRICT_PERMISSIONS=1`, or `strict_permissions: true` in `backend_co
 ARTERY_STRICT_PERMISSIONS=1 bundle exec rspec
 ```
 
+With `artery/rspec`, an example also fails when the backend denied a call that the code rescued, as the handler of a subscription does; mark an example that checks a denial itself with `artery_denials: true`.
+
 Only calls the tests reach are checked, and stubs of `Artery.request` bypass the backend and its check.
 
 ## Publishing modes

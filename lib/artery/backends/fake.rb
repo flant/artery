@@ -16,6 +16,7 @@ module Artery
         super
         @replies = {}
         @allowed = []
+        @denials = []
         rules if strict_permissions?
       end
 
@@ -39,6 +40,11 @@ module Artery
 
       def clear_allowed
         @allowed.clear
+      end
+
+      # The denials raised since the last call, also those the caller rescued, as a handler of a subscription does.
+      def take_denials
+        @denials.slice!(0..)
       end
 
       # Either setting enables it, so the environment variable works whatever the configuration says.
@@ -84,8 +90,10 @@ module Artery
         return if @allowed.include?(:all) || (operation == :publish && Permissions.permitted?(@allowed, subject))
         return if Permissions.permitted?(rules.fetch(operation.to_s), subject)
 
-        raise PermissionDenied, "#{rules['service']} has no permission to #{operation} to #{subject}: " \
-                                "#{HINTS.fetch(operation)}, then rake artery:permissions:dump"
+        message = "#{rules['service']} has no permission to #{operation} to #{subject}: " \
+                  "#{HINTS.fetch(operation)}, then rake artery:permissions:dump"
+        @denials << message
+        raise PermissionDenied, message
       end
 
       # Read once, so the permissions do not change during a test run and the application need not be loaded.
