@@ -89,6 +89,61 @@ RSpec.describe Artery::Subscription, '#synchronize!' do
     end
   end
 
+  describe 'result' do
+    context 'when the source sends all objects' do
+      let(:response) { ->(handler) { handler.call(:success, { _index: 5, objects: [] }) } }
+
+      it { is_expected.to be(true) }
+    end
+
+    context 'when the source sends the last page of updates' do
+      let(:responses) do
+        [
+          ->(handler) { handler.call(:success, { _index: 4, updates: [], _continue: true }) },
+          ->(handler) { handler.call(:success, { _index: 5, updates: [] }) }
+        ]
+      end
+      let(:response) { ->(handler) { responses.shift.call(handler) } }
+
+      before do
+        info.update!(latest_index: 3)
+        allow(subscription).to receive(:synchronize_updates?).and_return(true)
+      end
+
+      it { is_expected.to be(true) }
+    end
+
+    {
+      'nobody listens on the route' => Artery::NoRespondersError.new('No responders for test.sources.get_all'),
+      'the request times out' => Artery::TimeoutError.new,
+      'the source replies with an error' => Artery::RequestError.new(nil, { error: 'internal_error' })
+    }.each do |condition, error|
+      context "when #{condition}" do
+        let(:response) { ->(handler) { handler.call(:error, error) } }
+
+        it { is_expected.to be(false) }
+      end
+    end
+
+    context 'when handling the response fails' do
+      let(:response) { ->(handler) { handler.call(:success, { _index: 5 }) } }
+
+      it { is_expected.to be(false) }
+    end
+
+    context 'when the response is in a wrong format' do
+      let(:response) { ->(_handler) {} }
+
+      it { is_expected.to be(false) }
+    end
+
+    context 'when the subscription is on the service itself' do
+      before { allow(Artery).to receive(:service_name).and_return(:test) }
+
+      it { is_expected.to be(true) }
+    end
+  end
+
   context 'when another process synchronizes the subscription' do
     let(:heartbeat) { 10.seconds.ago.change(usec: 0) }
 
