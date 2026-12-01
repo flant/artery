@@ -5,10 +5,16 @@ describe 'artery-sync' do # rubocop:disable RSpec/DescribeClass
 
   let(:result) { true }
 
+  around do |example|
+    env = ENV.to_h
+    ENV['APP_PATH'] = Rails.root.join('config/application').to_s
+    example.run
+  ensure
+    ENV.replace(env)
+  end
+
   before do
     stub_const('ARGV', [' sources '])
-    allow(ENV).to receive(:[]).and_call_original
-    allow(ENV).to receive(:[]).with('APP_PATH').and_return(Rails.root.join('config/application').to_s)
     allow(Rails.application).to receive(:initialize!)
     allow(Rails.application).to receive(:eager_load!)
     allow(Artery::Sync).to receive(:run).and_return(result)
