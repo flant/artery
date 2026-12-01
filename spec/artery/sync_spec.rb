@@ -75,6 +75,31 @@ describe Artery::Sync do
 
       it { is_expected.to be(true) }
     end
+
+    # A broadcast logger runs the block of #tagged once per tagged sink and returns an Array of the results.
+    context 'when the first logger of Artery is a broadcast to several tagged loggers' do
+      let(:rails_logger) do
+        ActiveSupport::BroadcastLogger.new(*Array.new(2) { ActiveSupport::TaggedLogging.new(Logger.new(nil)) })
+      end
+
+      around do |example|
+        saved = Artery.instance_variable_get(:@logger)
+        Artery.instance_variable_set(:@logger, nil)
+        example.run
+      ensure
+        Artery.instance_variable_set(:@logger, saved)
+      end
+
+      before do
+        allow(Artery).to receive(:logger).and_call_original
+        allow(Rails).to receive(:logger).and_return(rails_logger)
+      end
+
+      it 'synchronizes once and returns true', :aggregate_failures do
+        expect(run).to be(true)
+        expect(source).to have_received(:synchronize!).once
+      end
+    end
   end
 
   describe '#execute' do
