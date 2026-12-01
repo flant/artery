@@ -87,6 +87,8 @@ RSpec.describe Artery::Subscription, '#synchronize!' do
         an_instance_of(Artery::Error).and(having_attributes(message: /No responders for test.sources.get_all/))
       )
     end
+
+    it { is_expected.to be(false) }
   end
 
   describe 'result' do
@@ -94,12 +96,6 @@ RSpec.describe Artery::Subscription, '#synchronize!' do
       let(:response) { ->(handler) { handler.call(:success, { _index: 5, objects: [] }) } }
 
       it { is_expected.to be(true) }
-    end
-
-    context 'when nobody listens on the route' do
-      let(:response) { ->(handler) { handler.call(:error, Artery::NoRespondersError.new('No responders')) } }
-
-      it { is_expected.to be(false) }
     end
 
     context 'when the request times out' do
@@ -140,25 +136,44 @@ RSpec.describe Artery::Subscription, '#synchronize!' do
     context 'when it receives updates' do
       let(:updates) { [{ uuid: 'def', action: 'create', _index: 5 }, { uuid: 'abc', action: 'create', _index: 4 }] }
       let(:enrichment) { ->(handler) { handler.call(:success, { uuid: 'abc', name: 'Source' }.with_indifferent_access) } }
-      let(:responses) do
+      let(:pages) do
         [
           ->(handler) { handler.call(:success, { _index: 5, updates: updates, _continue: true }) },
-          enrichment,
-          ->(handler) { handler.call(:success, { uuid: 'def', name: 'Next' }.with_indifferent_access) },
           ->(handler) { handler.call(:success, { _index: 6, updates: [] }) }
         ]
       end
-      let(:response) { ->(handler) { responses.shift.call(handler) } }
+      let(:attributes) do
+        {
+          'abc' => enrichment,
+          'def' => ->(handler) { handler.call(:success, { uuid: 'def', name: 'Next' }.with_indifferent_access) }
+        }
+      end
+      let(:requested_uuids) { [] }
 
       before do
         info.update!(latest_index: 3)
         allow(subscription).to receive(:synchronize_updates?).and_return(true)
+        allow(Artery).to receive(:request) do |route, data = {}, &block|
+          handler = Multiblock.wrapper
+          block.call(handler)
+          case route
+          when 'test.sources.get_updates' then pages.shift.call(handler)
+          when 'test.sources.get'
+            requested_uuids << data[:uuid]
+            attributes.fetch(data[:uuid]).call(handler)
+          else raise "Unexpected request to #{route}"
+          end
+        end
       end
 
       it 'handles every page and returns true', :aggregate_failures do
         expect(synchronize).to be(true)
         expect(Recipient.order(:uuid).pluck(:uuid, :name)).to eq([%w[abc Source], %w[def Next]])
         expect(info.reload.latest_index).to eq(6)
+      end
+
+      it 'requests the attributes of the updates in the order of their index' do
+        expect { synchronize }.to change { requested_uuids.dup }.from([]).to(%w[abc def])
       end
 
       context 'when the attributes of an update cannot be requested' do
@@ -183,6 +198,11 @@ RSpec.describe Artery::Subscription, '#synchronize!' do
     let(:heartbeat) { 10.seconds.ago.change(usec: 0) }
 
     before { info.update!(synchronization_in_progress: true, synchronization_heartbeat: heartbeat) }
+
+    it 'skips the synchronization and returns true', :aggregate_failures do
+      expect(synchronize).to be(true)
+      expect(Artery).not_to have_received(:request)
+    end
 
     it 'keeps the mark of that process' do
       expect { subscription.receive_all }.to raise_error(NATS::IO::NoRespondersError)
