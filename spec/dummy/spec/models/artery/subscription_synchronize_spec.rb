@@ -188,11 +188,8 @@ RSpec.describe Artery::Subscription, '#synchronize!' do
 
       context 'when handling the received attributes of an update fails' do
         before do
-          allow(subscription).to receive(:handle_data).and_wrap_original do |original, message, data = nil|
-            raise 'boom' if data.is_a?(Hash) && data[:uuid] == 'abc'
-
-            original.call(message, data)
-          end
+          allow(subscription).to receive(:handle_data).and_call_original
+          allow(subscription).to receive(:handle_data).with(anything, hash_including(uuid: 'abc')).and_raise('boom')
         end
 
         it 'skips the update, handles the rest and returns false', :aggregate_failures do
