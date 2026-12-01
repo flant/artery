@@ -25,45 +25,28 @@ describe Artery::Sync do
     subject(:run) { described_class.run([]) }
 
     context 'when every synchronization completes' do
-      before { run }
-
-      it { is_expected.to be(true) }
-
-      it 'logs no failure' do
+      it 'returns true and logs no failure', :aggregate_failures do
+        expect(run).to be(true)
         expect(logger).not_to have_received(:error)
       end
     end
 
     context 'when a synchronization fails' do
-      before do
-        allow(source).to receive(:synchronize!).and_return(false)
-        run
-      end
+      before { allow(source).to receive(:synchronize!).and_return(false) }
 
-      it { is_expected.to be(false) }
-
-      it 'synchronizes the rest' do
+      it 'synchronizes the rest, logs the failed subscription and returns false', :aggregate_failures do
+        expect(run).to be(false)
         expect(item).to have_received(:synchronize!)
-      end
-
-      it 'logs the failed subscription' do
         expect(logger).to have_received(:error).with('Synchronization failed: <Source> [other.sources.*]')
       end
     end
 
     context 'when a synchronization raises' do
-      before do
-        allow(source).to receive(:synchronize!).and_raise(RuntimeError, 'boom')
-        run
-      end
+      before { allow(source).to receive(:synchronize!).and_raise(RuntimeError, 'boom') }
 
-      it { is_expected.to be(false) }
-
-      it 'synchronizes the rest' do
+      it 'reports the exception, synchronizes the rest and returns false', :aggregate_failures do
+        expect(run).to be(false)
         expect(item).to have_received(:synchronize!)
-      end
-
-      it 'reports the exception' do
         expect(Artery).to have_received(:handle_error).with(
           an_instance_of(Artery::Error).and(having_attributes(message: /<Source> \[other.sources.\*\].*boom/))
         )
@@ -74,16 +57,11 @@ describe Artery::Sync do
       before do
         allow(source).to receive(:synchronize!).and_raise(RuntimeError, 'boom')
         allow(Artery).to receive(:handle_error).and_raise(RuntimeError, 'handler failed')
-        run
       end
 
-      it { is_expected.to be(false) }
-
-      it 'synchronizes the rest' do
+      it 'logs the failed report, synchronizes the rest and returns false', :aggregate_failures do
+        expect(run).to be(false)
         expect(item).to have_received(:synchronize!)
-      end
-
-      it 'logs the failed report' do
         expect(logger).to have_received(:error).with(/Failed to report .*boom.*handler failed/)
       end
     end

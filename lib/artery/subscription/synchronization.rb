@@ -96,11 +96,11 @@ module Artery
 
       def receive_updates
         synchronization_in_progress!
-        skipped = []
+        complete = true
 
         reset_synchronization_on_failure do
           Artery::Instrumentation.instrument(:sync, stage: :receive_updates, route: uri.to_route) do
-            receive_until_done { receive_updates_once(skipped) } && skipped.empty?
+            receive_until_done { receive_updates_once { complete = false } } && complete
           end
         end
       end
@@ -241,8 +241,8 @@ module Artery
         status
       end
 
-      # Adds to skipped the updates whose attributes could not be requested or handled.
-      def receive_updates_once(skipped) # rubocop:disable Metrics/AbcSize
+      # Calls the block when the attributes of an update could not be requested or handled.
+      def receive_updates_once # rubocop:disable Metrics/AbcSize
         status = nil
         updates_uri = uri.request_uri(:get_updates)
         updates_data = {
@@ -261,7 +261,7 @@ module Artery
           on.success do |data|
             updates = data[:updates].map(&:with_indifferent_access)
             synchronization_transaction do
-              skipped.concat(handle_updates(updates))
+              yield unless handle_updates(updates)
 
               update_info_by_message! IncomingMessage.new(self, data, nil, updates_uri.to_route)
             end
@@ -293,13 +293,15 @@ module Artery
         status
       end
 
-      # Returns the updates whose attributes could not be requested or handled.
-      def handle_updates(updates)
-        messages = updates.sort_by { |u| u[:_index] }.map do |update|
+      # Returns false when the attributes of an update could not be requested or handled.
+      def handle_updates(updates) # rubocop:disable Naming/PredicateMethod
+        handled = updates.sort_by { |u| u[:_index] }.map do |update|
           from = Routing.uri(service: uri.service, model: uri.model, action: update.delete(:action)).to_route
-          IncomingMessage.new(self, update, nil, from, from_updates: true).tap { |message| handle(message) }
+          message = IncomingMessage.new(self, update, nil, from, from_updates: true)
+          handle(message)
+          !message.enrich_failed?
         end
-        messages.select(&:enrich_failed?)
+        handled.all?
       end
 
       def reset_latest_index!

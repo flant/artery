@@ -137,7 +137,7 @@ RSpec.describe Artery::Subscription, '#synchronize!' do
 
     context 'when it receives updates' do
       let(:update) { { uuid: 'abc', action: 'create', _index: 4 } }
-      let(:enrichment) { ->(handler) { handler.call(:success, { uuid: 'abc', name: 'Source' }) } }
+      let(:enrichment) { ->(handler) { handler.call(:success, { uuid: 'abc', name: 'Source' }.with_indifferent_access) } }
       let(:responses) do
         [
           ->(handler) { handler.call(:success, { _index: 4, updates: [update], _continue: true }) },
@@ -152,12 +152,20 @@ RSpec.describe Artery::Subscription, '#synchronize!' do
         allow(subscription).to receive(:synchronize_updates?).and_return(true)
       end
 
-      it { is_expected.to be(true) }
+      it 'handles every page and returns true', :aggregate_failures do
+        expect(synchronize).to be(true)
+        expect(Recipient.find_by(uuid: 'abc')).to have_attributes(name: 'Source')
+        expect(info.reload.latest_index).to eq(5)
+      end
 
       context 'when the attributes of an update cannot be requested' do
         let(:enrichment) { ->(handler) { handler.call(:error, Artery::TimeoutError.new) } }
 
-        it { is_expected.to be(false) }
+        it 'skips the update, handles the next page and returns false', :aggregate_failures do
+          expect(synchronize).to be(false)
+          expect(Recipient.find_by(uuid: 'abc')).to be_nil
+          expect(info.reload.latest_index).to eq(5)
+        end
       end
 
       context 'when the source has no such object' do
