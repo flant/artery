@@ -15,9 +15,7 @@ module Artery
     # Fails the example on a call the fake backend denied, also when the code rescued the error, as a handler of a
     # subscription does. An example that checks a denial itself is marked with `artery_denials: true`.
     def self.check_denials(example)
-      return unless Artery.backend_in_use == :fake
-
-      denials = Artery.backend.take_denials
+      denials = Backends::Fake.take_denials
       return if denials.empty? || example.metadata[:artery_denials]
 
       raise PermissionDenied, "Artery denied calls of this example:\n#{denials.join("\n")}"

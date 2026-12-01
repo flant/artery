@@ -83,7 +83,7 @@ describe Artery::Backends::Fake do
     end
   end
 
-  context 'with strict permissions' do
+  context 'with strict permissions', :artery_denials do
     let(:config) { { strict_permissions: true } }
 
     context 'when it requests a route it has not declared' do

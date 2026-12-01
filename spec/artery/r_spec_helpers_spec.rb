@@ -2,24 +2,33 @@
 
 require 'rspec/core/sandbox'
 
-# A handler of the subscription of Recipient publishes while the strict fake backend is in use. The subscription
-# rescues errors of handlers, so the example is run in a sandbox to see what the hook of artery/rspec makes of it.
+# A handler of the subscription of Recipient publishes while the strict fake backend is in use, and the example
+# replaces the backend afterwards. The subscription rescues errors of handlers, so the example is run in a sandbox
+# to see what the hook of artery/rspec makes of it.
 describe Artery::RSpecHelpers do
-  subject(:example_passed) do
+  subject(:failure) do
     strict = backend
+    replacement = Artery::Backends::Fake.new
     handled = message
     published = route
     RSpec::Mocks.with_temporary_scope do
       RSpec::Core::Sandbox.sandboxed do |config|
         described_class.configure(config)
-        RSpec.describe('a handler', metadata) do
+        group = RSpec.describe('a handler', metadata) do
           before do
             allow(Artery).to receive_messages(backend: strict, backend_in_use: :fake)
             allow(Recipient).to receive(:create!) { Artery.publish(published, {}) }
           end
 
+          # Runs before the hook of artery/rspec, as an after hook of an application may.
+          after do
+            allow(Artery).to receive(:backend).and_return(replacement)
+          end
+
           it('handles the message') { expect { handled.subscription.handle(handled) }.not_to raise_error }
-        end.run
+        end
+        group.run
+        group.examples.first.execution_result.exception
       end
     end
   end
@@ -35,6 +44,14 @@ describe Artery::RSpecHelpers do
   end
   let(:metadata) { {} }
 
+  # The examples use the permissions file of the dummy application.
+  around do |example|
+    saved = %w[ARTERY_STRICT_PERMISSIONS ARTERY_PERMISSIONS_FILE].to_h { |name| [name, ENV.delete(name)] }
+    example.run
+  ensure
+    saved.each { |name, value| ENV[name] = value if value }
+  end
+
   before do
     backend.reply('test.sources.get', uuid: 'recipient-1', name: 'Recipient')
   end
@@ -42,19 +59,22 @@ describe Artery::RSpecHelpers do
   context 'when the handler publishes to a route it has not declared' do
     let(:route) { 'billing.invoice.paid' }
 
-    it { is_expected.to be(false) }
+    it 'fails the example on the rescued denial' do
+      expect(failure).to have_attributes(class: Artery::PermissionDenied,
+                                         message: a_string_including('denied calls', 'billing.invoice.paid'))
+    end
   end
 
   context 'when the handler publishes to a declared route' do
     let(:route) { 'test.source.create' }
 
-    it { is_expected.to be(true) }
+    it { is_expected.to be_nil }
   end
 
   context 'when the example checks the denial itself' do
     let(:route) { 'billing.invoice.paid' }
     let(:metadata) { { artery_denials: true } }
 
-    it { is_expected.to be(true) }
+    it { is_expected.to be_nil }
   end
 end

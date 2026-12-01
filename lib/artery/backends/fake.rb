@@ -12,11 +12,22 @@ module Artery
         subscribe: 'subscribe with artery_watch_model in a model'
       }.freeze
 
+      @denials = []
+
+      class << self
+        attr_reader :denials
+
+        # The denials of any fake backend since the last call, also those the caller rescued, as a handler of a
+        # subscription does, and those of a backend replaced since.
+        def take_denials
+          denials.slice!(0..)
+        end
+      end
+
       def initialize(config = {})
         super
         @replies = {}
         @allowed = []
-        @denials = []
         rules if strict_permissions?
       end
 
@@ -40,11 +51,6 @@ module Artery
 
       def clear_allowed
         @allowed.clear
-      end
-
-      # The denials raised since the last call, also those the caller rescued, as a handler of a subscription does.
-      def take_denials
-        @denials.slice!(0..)
       end
 
       # Either setting enables it, so the environment variable works whatever the configuration says.
@@ -92,7 +98,7 @@ module Artery
 
         message = "#{rules['service']} has no permission to #{operation} to #{subject}: " \
                   "#{HINTS.fetch(operation)}, then rake artery:permissions:dump"
-        @denials << message
+        self.class.denials << message
         raise PermissionDenied, message
       end
 
