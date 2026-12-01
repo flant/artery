@@ -186,6 +186,22 @@ RSpec.describe Artery::Subscription, '#synchronize!' do
         end
       end
 
+      context 'when handling the received attributes of an update fails' do
+        before do
+          allow(subscription).to receive(:handle_data).and_wrap_original do |original, message, data = nil|
+            raise 'boom' if data.is_a?(Hash) && data[:uuid] == 'abc'
+
+            original.call(message, data)
+          end
+        end
+
+        it 'skips the update, handles the rest and returns false', :aggregate_failures do
+          expect(synchronize).to be(false)
+          expect(Recipient.pluck(:uuid, :name)).to eq([%w[def Next]])
+          expect(info.reload.latest_index).to eq(6)
+        end
+      end
+
       context 'when the source has no such object' do
         let(:enrichment) { ->(handler) { handler.call(:error, Artery::RequestError.new(nil, { error: 'not_found' })) } }
 
