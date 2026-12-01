@@ -98,7 +98,7 @@ module Artery
 
         message = "#{rules['service']} has no permission to #{operation} to #{subject}: " \
                   "#{HINTS.fetch(operation)}, then rake artery:permissions:dump"
-        self.class.denials << message
+        Fake.denials << message
         raise PermissionDenied, message
       end
 

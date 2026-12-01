@@ -184,6 +184,19 @@ describe Artery::Backends::Fake do
       end
     end
 
+    context 'when a subclass denies a call' do
+      subject(:backend) { Class.new(described_class).new(config) }
+
+      before do
+        described_class.take_denials
+      end
+
+      it 'records the denial for the hook of artery/rspec', :aggregate_failures do
+        expect { Artery.publish('the_new_run.issues.new', {}) }.to raise_error(Artery::PermissionDenied)
+        expect(described_class.take_denials).to contain_exactly(a_string_including('the_new_run.issues.new'))
+      end
+    end
+
     context 'when it publishes to a route it has not declared' do
       it 'fails' do
         expect { Artery.publish('the_new_run.issues.new', {}) }.to raise_error(Artery::PermissionDenied, /publish/)
