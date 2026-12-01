@@ -76,6 +76,16 @@ describe Artery::Sync do
       it { is_expected.to be(true) }
     end
 
+    context 'when no subscription is defined and services are given' do
+      subject(:run) { described_class.run(['other']) }
+
+      before do
+        allow(Artery).to receive(:subscriptions).and_return(nil)
+      end
+
+      it { is_expected.to be(true) }
+    end
+
     # A broadcast logger runs the block of #tagged once per tagged sink and returns an Array of the results.
     context 'when the first logger of Artery is a broadcast to several tagged loggers' do
       let(:rails_logger) do

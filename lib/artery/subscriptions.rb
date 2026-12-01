@@ -7,6 +7,7 @@ module Artery
 
   module Subscriptions
     extend ActiveSupport::Concern
+
     included do
       class << self
         attr_accessor :subscriptions
@@ -15,8 +16,9 @@ module Artery
 
     module ClassMethods
       def subscriptions_on(*services)
-        services = services.flatten.map(&:to_sym)
+        return {} if subscriptions.blank?
 
+        services = services.flatten.map(&:to_sym)
         subscriptions.slice(*subscriptions.keys.select { |uri| services.include?(uri.service) })
       end
 
