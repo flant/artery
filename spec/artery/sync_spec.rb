@@ -32,7 +32,9 @@ describe Artery::Sync do
     end
 
     context 'when a synchronization fails' do
-      before { allow(source).to receive(:synchronize!).and_return(false) }
+      before do
+        allow(source).to receive(:synchronize!).and_return(false)
+      end
 
       it 'synchronizes the rest, logs the failed subscription and returns false', :aggregate_failures do
         expect(run).to be(false)
@@ -42,7 +44,9 @@ describe Artery::Sync do
     end
 
     context 'when a synchronization raises' do
-      before { allow(source).to receive(:synchronize!).and_raise(RuntimeError, 'boom') }
+      before do
+        allow(source).to receive(:synchronize!).and_raise(RuntimeError, 'boom')
+      end
 
       it 'reports the exception, synchronizes the rest and returns false', :aggregate_failures do
         expect(run).to be(false)
@@ -74,7 +78,9 @@ describe Artery::Sync do
   end
 
   describe '#execute' do
-    before { allow(source).to receive(:synchronize!).and_raise(RuntimeError, 'boom') }
+    before do
+      allow(source).to receive(:synchronize!).and_raise(RuntimeError, 'boom')
+    end
 
     it 'raises the exception of a synchronization, as the worker expects' do
       expect { described_class.new('worker').execute }.to raise_error(RuntimeError, 'boom')

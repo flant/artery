@@ -130,19 +130,22 @@ RSpec.describe Artery::Subscription, '#synchronize!' do
     end
 
     context 'when the subscription is on the service itself' do
-      before { allow(Artery).to receive(:service_name).and_return(:test) }
+      before do
+        allow(Artery).to receive(:service_name).and_return(:test)
+      end
 
       it { is_expected.to be(true) }
     end
 
     context 'when it receives updates' do
-      let(:update) { { uuid: 'abc', action: 'create', _index: 4 } }
+      let(:updates) { [{ uuid: 'def', action: 'create', _index: 5 }, { uuid: 'abc', action: 'create', _index: 4 }] }
       let(:enrichment) { ->(handler) { handler.call(:success, { uuid: 'abc', name: 'Source' }.with_indifferent_access) } }
       let(:responses) do
         [
-          ->(handler) { handler.call(:success, { _index: 4, updates: [update], _continue: true }) },
+          ->(handler) { handler.call(:success, { _index: 5, updates: updates, _continue: true }) },
           enrichment,
-          ->(handler) { handler.call(:success, { _index: 5, updates: [] }) }
+          ->(handler) { handler.call(:success, { uuid: 'def', name: 'Next' }.with_indifferent_access) },
+          ->(handler) { handler.call(:success, { _index: 6, updates: [] }) }
         ]
       end
       let(:response) { ->(handler) { responses.shift.call(handler) } }
@@ -154,17 +157,17 @@ RSpec.describe Artery::Subscription, '#synchronize!' do
 
       it 'handles every page and returns true', :aggregate_failures do
         expect(synchronize).to be(true)
-        expect(Recipient.find_by(uuid: 'abc')).to have_attributes(name: 'Source')
-        expect(info.reload.latest_index).to eq(5)
+        expect(Recipient.order(:uuid).pluck(:uuid, :name)).to eq([%w[abc Source], %w[def Next]])
+        expect(info.reload.latest_index).to eq(6)
       end
 
       context 'when the attributes of an update cannot be requested' do
         let(:enrichment) { ->(handler) { handler.call(:error, Artery::TimeoutError.new) } }
 
-        it 'skips the update, handles the next page and returns false', :aggregate_failures do
+        it 'skips the update, handles the rest and returns false', :aggregate_failures do
           expect(synchronize).to be(false)
-          expect(Recipient.find_by(uuid: 'abc')).to be_nil
-          expect(info.reload.latest_index).to eq(5)
+          expect(Recipient.pluck(:uuid, :name)).to eq([%w[def Next]])
+          expect(info.reload.latest_index).to eq(6)
         end
       end
 
