@@ -68,6 +68,75 @@ describe Artery::Permissions do
     end
   end
 
+  describe '.generate' do
+    subject { described_class.generate { described_class.generating? } }
+
+    before do
+      allow(described_class).to receive(:load_application)
+    end
+
+    it { is_expected.to be(true) }
+
+    context 'when the generation fails' do
+      before do
+        described_class.generate { raise 'failed' }
+      rescue RuntimeError
+        nil
+      end
+
+      it 'resets the mark' do
+        expect(described_class).not_to be_generating
+      end
+    end
+  end
+
+  describe '#dump' do
+    subject(:dumped) { JSON.parse(described_class.new.dump) }
+
+    it 'lists the service and its subjects' do
+      expect(dumped).to include('service' => 'test', 'publish' => include('test.source.*'),
+                                'subscribe' => include('_INBOX.test.>'))
+    end
+  end
+
+  describe '#diff' do
+    subject { described_class.new.diff(written) }
+
+    let(:written) { described_class.new.dump.sub('"test.source.*"', '"test.old.*"') }
+
+    it { is_expected.to eq(['+ publish test.source.*', '- publish test.old.*']) }
+
+    context 'without a written file' do
+      let(:written) { '' }
+
+      it { is_expected.to include('service: nil -> "test"', '+ subscribe _INBOX.test.>') }
+    end
+
+    context 'with a route written twice' do
+      let(:written) { described_class.new.dump.sub('"_INBOX.>",', '"_INBOX.>", "_INBOX.>",') }
+
+      it { is_expected.to contain_exactly(start_with('line 4: ')) }
+    end
+
+    context 'with a file holding null' do
+      let(:written) { 'null' }
+
+      it { is_expected.to contain_exactly(start_with('line 1: ')) }
+    end
+
+    context 'without the last line break' do
+      let(:written) { described_class.new.dump.chomp }
+
+      it { is_expected.to contain_exactly(end_with('"}" found')) }
+    end
+
+    context 'with a broken file' do
+      let(:written) { '{' }
+
+      it { is_expected.to eq(['line 1: "{\\n" expected, "{" found']) }
+    end
+  end
+
   describe '#to_nats_user' do
     subject(:entry) { described_class.new.to_nats_user }
 
@@ -112,6 +181,91 @@ describe Artery::Permissions do
       subject { described_class.new.to_nats_user(user: 'billing_nats') }
 
       it { is_expected.to include(%("user": "billing_nats")) }
+    end
+  end
+
+  describe '.permitted?' do
+    # The permissions of a user and what nats-server 2.14.10 allowed and denied it.
+
+    context 'when it publishes' do
+      subject { published.keys.to_h { |name| [name, described_class.permitted?(publish, name)] } }
+
+      let(:publish) { %w[exact.subject one.* tail.> mid.*.end *.lead] }
+      let(:published) do
+        {
+          'exact.subject' => true,
+          'exact.subject.more' => false,
+          'exact' => false,
+          'one.a' => true,
+          'one.a.b' => false,
+          'one' => false,
+          'tail.a' => true,
+          'tail.a.b.c' => true,
+          'tail' => false,
+          'mid.x.end' => true,
+          'mid.x.y.end' => false,
+          'x.lead' => true,
+          'a.b.lead' => false,
+          'lead' => false,
+          'exact.subject.' => false,
+          'one.' => false,
+          '.lead' => false,
+          'tail..x' => false,
+          'tail.a.' => false
+        }
+      end
+
+      it { is_expected.to eq(published) }
+    end
+
+    context 'when a declared pattern is malformed' do
+      subject do
+        denied.keys.to_h do |name|
+          [name, described_class.permitted?(publish, name)]
+        end
+      end
+
+      let(:denied) do
+        { 'orders.events.write' => false, 'orders.events.read' => false, 'orders.events' => false, '' => false }
+      end
+
+      let(:publish) { ['orders.>.read', 'orders.events.', ''] }
+
+      it { is_expected.to eq(denied) }
+    end
+
+    context 'when a requested subscription has a token after >' do
+      subject { described_class.permitted?(%w[sub.tail.>], 'sub.tail.>.events') }
+
+      it { is_expected.to be(false) }
+    end
+
+    context 'when it subscribes' do
+      subject { subscribed.keys.to_h { |name| [name, described_class.permitted?(subscribe, name)] } }
+
+      let(:subscribe) { %w[sub.exact sub.one.* sub.tail.> sub.*.mid] }
+      let(:subscribed) do
+        {
+          'sub.exact' => true,
+          'sub.one.a' => true,
+          'sub.one.*' => true,
+          'sub.one.>' => true,
+          'sub.tail.a' => true,
+          'sub.tail.*' => true,
+          'sub.tail.>' => true,
+          'sub.tail' => false,
+          'sub.*' => false,
+          'sub.>' => false,
+          'sub.x.mid' => true,
+          'sub.*.mid' => true,
+          'sub.x.*' => false,
+          'sub.exact.*' => false,
+          'sub.*.*' => false,
+          '>' => false
+        }
+      end
+
+      it { is_expected.to eq(subscribed) }
     end
   end
 end

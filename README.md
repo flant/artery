@@ -106,6 +106,35 @@ $ bundle exec rake "artery:permissions[EMERGENCY_CONTACT_PASSWORD_HASH]"
 }
 ```
 
+### Checking permissions in tests
+
+`rake artery:permissions:dump` writes the subjects of the service to `config/artery_permissions.json` (`ARTERY_PERMISSIONS_FILE` sets another path), and `rake artery:permissions:check` fails with the difference when the committed file is out of date, for example in CI. The file holds the same routes as the `nats.conf` entry, so a change to them, also one brought by an update of a gem, shows up as a diff.
+
+The `fake` backend answers requests without NATS: with the reply prepared for the route, or an empty one.
+
+```ruby
+# spec/rails_helper.rb
+require 'artery/rspec'
+Artery.use_backend :fake
+
+# in a test
+Artery.backend.reply('bush.permission.effective_permissions', permissions: %w[read])
+Artery.backend.time_out('bush.users.get')
+Artery.backend.clear_replies # after each test
+```
+
+With `ARTERY_STRICT_PERMISSIONS=1`, or `strict_permissions: true` in `backend_config`, requests, publishes and subscriptions outside the permissions file raise `Artery::PermissionDenied`, before a prepared reply is returned. The backend reads the file when it is built and fails if the file is missing; it does not load the application.
+
+`allow_artery('bush.users.*')` from `artery/rspec` allows requests and publishes to matching subjects for the current example, and `allow_artery(:all)` allows every call; prepared replies are unaffected.
+
+```sh
+ARTERY_STRICT_PERMISSIONS=1 bundle exec rspec
+```
+
+With `artery/rspec`, an example also fails when the backend denied a call that the code rescued, as the handler of a subscription does; mark an example that checks a denial itself with `artery_denials: true`.
+
+Only calls the tests reach are checked, and stubs of `Artery.request` bypass the backend and its check.
+
 ## Publishing modes
 
 Artery supports two modes for publishing messages to NATS:
