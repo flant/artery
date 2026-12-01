@@ -63,6 +63,11 @@ module Artery
         @generating
       end
 
+      # Marks the generation before the application boots, for calls the application makes while booting.
+      def generating!
+        @generating = true
+      end
+
       # The committed file with the permissions, written by `rake artery:permissions:dump` and read by the strict
       # fake backend, so tests need not load the application.
       def file

@@ -67,6 +67,17 @@ describe 'artery:permissions file tasks', type: :task do
       it { is_expected.to eq(committed) }
     end
 
+    # The application selects the fake backend and publishes while it boots, before the task itself runs.
+    context 'with the strict fake backend called while the application boots' do
+      before do
+        Open3.capture3(env.merge('ARTERY_STRICT_PERMISSIONS' => '1'), RbConfig.ruby, '-S', 'rake',
+                       '-r', File.expand_path('../../fixtures/boot_call.rb', __dir__), 'artery:permissions:dump',
+                       chdir: Rails.root.to_s)
+      end
+
+      it { is_expected.to eq(committed) }
+    end
+
     # The strict fake backend would read the file the task is about to write, also from a load hook.
     context 'with the strict fake backend selected' do
       let(:script) do
