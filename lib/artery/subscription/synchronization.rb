@@ -96,11 +96,10 @@ module Artery
 
       def receive_updates
         synchronization_in_progress!
-        complete = true
 
         reset_synchronization_on_failure do
           Artery::Instrumentation.instrument(:sync, stage: :receive_updates, route: uri.to_route) do
-            receive_until_done { receive_updates_once { complete = false } } && complete
+            receive_until_done { receive_updates_once }
           end
         end
       end
@@ -241,7 +240,6 @@ module Artery
         status
       end
 
-      # Calls the block when the attributes of an update could not be requested or handled.
       def receive_updates_once # rubocop:disable Metrics/AbcSize
         status = nil
         updates_uri = uri.request_uri(:get_updates)
@@ -260,13 +258,16 @@ module Artery
         Artery.request updates_uri.to_route, updates_data do |on|
           on.success do |data|
             updates = data[:updates].map(&:with_indifferent_access)
-            synchronization_transaction do
-              yield unless handle_updates(updates)
-
-              update_info_by_message! IncomingMessage.new(self, data, nil, updates_uri.to_route)
+            handled = synchronization_transaction do
+              handle_updates(updates).tap do |all_handled|
+                update_info_by_message! IncomingMessage.new(self, data, nil, updates_uri.to_route) if all_handled
+              end
             end
 
-            if data[:_continue]
+            if !handled
+              synchronization_in_progress!(false)
+              status = :failed
+            elsif data[:_continue]
               Artery::Instrumentation.instrument(:sync, stage: :continue)
               status = :continue
             else
@@ -293,15 +294,26 @@ module Artery
         status
       end
 
-      # Returns false when the attributes of an update could not be requested or handled.
+      # Handles the updates in the order of their index. When the attributes of an update could not be requested or
+      # handled, it saves the index of the last handled update, does not handle the rest and returns false: the
+      # next synchronization requests the updates again from the failed one.
       def handle_updates(updates) # rubocop:disable Naming/PredicateMethod
-        handled = updates.sort_by { |u| u[:_index] }.map do |update|
+        handled_index = nil
+
+        updates.sort_by { |u| u[:_index] }.each do |update|
           from = Routing.uri(service: uri.service, model: uri.model, action: update.delete(:action)).to_route
           message = IncomingMessage.new(self, update, nil, from, from_updates: true)
           handle(message)
-          !message.enrich_failed?
+
+          if message.enrich_failed?
+            info.update!(latest_index: handled_index) if handled_index
+            return false
+          end
+
+          handled_index = message.index
         end
-        handled.all?
+
+        true
       end
 
       def reset_latest_index!
