@@ -179,10 +179,17 @@ RSpec.describe Artery::Subscription, '#synchronize!' do
       context 'when the attributes of an update cannot be requested' do
         let(:enrichment) { ->(handler) { handler.call(:error, Artery::TimeoutError.new) } }
 
-        it 'skips the update, handles the rest and returns false', :aggregate_failures do
+        it 'stops at the update, keeps the index before it and returns false', :aggregate_failures do
           expect(synchronize).to be(false)
-          expect(Recipient.pluck(:uuid, :name)).to eq([%w[def Next]])
-          expect(info.reload.latest_index).to eq(6)
+          expect(requested_uuids).to eq(%w[abc])
+          expect(Recipient.count).to eq(0)
+          expect(info.reload).to have_attributes(latest_index: 3, synchronization_in_progress: false)
+        end
+
+        it 'does not request the next page' do
+          synchronize
+
+          expect(Artery).to have_received(:request).with('test.sources.get_updates', anything).once
         end
       end
 
@@ -192,10 +199,25 @@ RSpec.describe Artery::Subscription, '#synchronize!' do
           allow(subscription).to receive(:handle_data).with(anything, hash_including(uuid: 'abc')).and_raise('boom')
         end
 
-        it 'skips the update, handles the rest and returns false', :aggregate_failures do
+        it 'stops at the update, keeps the index before it and returns false', :aggregate_failures do
           expect(synchronize).to be(false)
-          expect(Recipient.pluck(:uuid, :name)).to eq([%w[def Next]])
-          expect(info.reload.latest_index).to eq(6)
+          expect(requested_uuids).to eq(%w[abc])
+          expect(info.reload.latest_index).to eq(3)
+        end
+      end
+
+      context 'when an update after a handled one fails' do
+        let(:attributes) do
+          {
+            'abc' => enrichment,
+            'def' => ->(handler) { handler.call(:error, Artery::TimeoutError.new) }
+          }
+        end
+
+        it 'saves the index of the handled update and returns false', :aggregate_failures do
+          expect(synchronize).to be(false)
+          expect(Recipient.pluck(:uuid, :name)).to eq([%w[abc Source]])
+          expect(info.reload.latest_index).to eq(4)
         end
       end
 
