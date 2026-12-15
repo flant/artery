@@ -118,8 +118,8 @@ module Artery
     end
 
     # The whole namespace of the service: its own requests, health checks and the events of its own models it
-    # watches, so a new action or model needs no change of the server configuration. Routes it covers, compared by
-    # tokens, are left out; routes of other services and the inbox prefix outside the namespace stay listed.
+    # watches, so a new request it answers needs no change of this list. Routes it covers, compared by tokens, are
+    # left out; routes of other services and the inbox prefix outside the namespace stay listed.
     def subscribe
       routes = ["#{inbox_prefix}.>"] + subscriptions.keys.map(&:to_route)
       normalize([namespace] + routes.reject { |route| self.class.match?(namespace, route.to_s) })
