@@ -95,11 +95,11 @@ describe Artery::Permissions do
       it { is_expected.to eq(%w[*.source.* _INBOX.test.> test.> test_old.source.* testing.source.*]) }
     end
 
-    context 'with a service name that is not one token' do
-      ['*', '>', 'billing.test', 'bush*', 'test 1', "test\t", ''].each do |name|
+    context 'with a service name that cannot name a namespace' do
+      ['*', '>', 'billing.test', 'bush*', 'test 1', "test\t", '', '_INBOX', '$SYS'].each do |name|
         it "refuses #{name.inspect}" do
           allow(Artery).to receive(:service_name).and_return(name)
-          expect { described_class.new.subscribe }.to raise_error(ArgumentError, /not a NATS subject token/)
+          expect { described_class.new.subscribe }.to raise_error(ArgumentError, /cannot name a NATS namespace/)
         end
       end
     end

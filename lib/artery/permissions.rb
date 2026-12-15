@@ -5,7 +5,8 @@ module Artery
   # declared outgoing routes. Call it after the application has been eager loaded (`load_application`).
   class Permissions
     VARIABLE_NAME = /\A[A-Za-z_][A-Za-z0-9_]*\z/.freeze
-    SERVICE = /\A[^\s.*>]+\z/.freeze
+    # One subject token outside the prefixes NATS reserves for replies and for itself.
+    SERVICE = /\A(?!_INBOX\z|\$)[^\s.*>]+\z/.freeze
     FILE = 'config/artery_permissions.json'
 
     # A reference to a nats.conf variable, written unquoted.
@@ -152,10 +153,14 @@ module Artery
       Artery.subscriptions || {}
     end
 
-    # A wildcard in the service name would widen the namespace to other services, whitespace makes nats-server reject
-    # it, and Artery reads the first token of a route as its service.
+    # A wildcard in the service name would widen the namespace to other services, `_INBOX` or `$` to the replies of
+    # other services or to the subjects of NATS itself, whitespace makes nats-server reject it, and Artery reads the
+    # first token of a route as its service.
     def namespace
-      raise ArgumentError, "Service name #{service.inspect} is not a NATS subject token" unless SERVICE.match?(service)
+      unless SERVICE.match?(service)
+        raise ArgumentError, "Service name #{service.inspect} cannot name a NATS namespace: it must be one subject " \
+                             'token outside _INBOX and $'
+      end
 
       "#{service}.>"
     end

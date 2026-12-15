@@ -62,7 +62,7 @@ Artery works with NATS users whose permissions allow only the subjects of their 
 - the inbox prefix described above: `subscribe` on it, and `publish` on it as well when it is outside `_INBOX`, so the service can answer itself;
 - outgoing routes declared by the application or by gems.
 
-The service subscribes to its whole namespace, `<service>.>`: its requests such as `get`, its health checks and the events of its own models it watches, so a new action or model needs no change of the entry. Subscriptions to other services and the inbox prefix are listed apart; `_INBOX.<service>` is outside the namespace. Subjects the service publishes stay listed one by one. The task fails when the service name is not one NATS token: it contains a dot, `*`, `>` or whitespace.
+The service subscribes to its whole namespace, `<service>.>`: its requests such as `get`, its health checks, the events of its own models it watches and its other subscriptions there, so a new request it answers needs no change of the `subscribe` list. Routes outside the namespace are listed apart: subscriptions to other services, and the inbox prefix unless it lies inside the namespace (`_INBOX.<service>` does not). Subjects the service publishes stay listed one by one, so a new source model still adds its events to `publish`. The task fails when the service name cannot name a namespace: it is not one NATS token (it contains a dot, `*`, `>` or whitespace), it is `_INBOX` or it starts with `$`.
 
 Routes requested or published directly with `Artery.request` or `Artery.publish` are not visible from models and subscriptions. Declare them, for example in an initializer; a gem declares its own the same way:
 
@@ -74,7 +74,7 @@ end
 
 Declare the same way the inbox prefixes of requesters outside `_INBOX` (`REPLIES.billing.>`), and `<service>.healthz.check` of a service that `artery-check <service>` checks while the service neither subscribes to it nor lists it in `ARTERY_CHECK_ESSENTIAL_SERVICES`.
 
-Subscriptions made with `Artery.subscribe` outside models are not included, apart from the health checks of Artery itself.
+Subscriptions made with `Artery.subscribe` outside models are not included, unless they lie in the namespace of the service.
 
 The user is named after the service; pass another name as the second task argument. Nothing is read from the connection credentials. The password is a reference to a variable holding its bcrypt hash, `$<SERVICE>_PASSWORD_HASH` by default; pass another name as the first task argument. Routes are sorted and unique, so the output can be compared with the configuration by a diff. Run the task with `ARTERY_CHECK_ESSENTIAL_SERVICES` set as in the deployment.
 
