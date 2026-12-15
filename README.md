@@ -58,9 +58,11 @@ Artery works with NATS users whose permissions allow only the subjects of their 
 
 - `Artery.models`, the classes that call `artery_model`: a source model publishes its events;
 - `Artery.subscriptions`: the worker subscribes to them, and a subscription requests `get`, `get_updates` and `get_all` of the watched model as its handlers and synchronization options need;
-- health checks: the service's own `healthz.check` and `healthz.worker`, and `healthz.check` of `ARTERY_CHECK_ESSENTIAL_SERVICES` and of the services it subscribes to;
+- health checks: `healthz.check` of the service itself, of `ARTERY_CHECK_ESSENTIAL_SERVICES` and of the services it subscribes to;
 - the inbox prefix described above: `subscribe` on it, and `publish` on it as well when it is outside `_INBOX`, so the service can answer itself;
 - outgoing routes declared by the application or by gems.
+
+The service subscribes to its whole namespace, `<service>.>`: its requests such as `get`, its health checks and the events of its own models it watches, so a new action or model needs no change of the entry. Subscriptions to other services and the inbox prefix are listed apart; `_INBOX.<service>` is outside the namespace. Subjects the service publishes stay listed one by one. The task fails when the service name is not one NATS token: it contains a dot, `*`, `>` or whitespace.
 
 Routes requested or published directly with `Artery.request` or `Artery.publish` are not visible from models and subscriptions. Declare them, for example in an initializer; a gem declares its own the same way:
 
@@ -98,8 +100,7 @@ $ bundle exec rake "artery:permissions[EMERGENCY_CONTACT_PASSWORD_HASH]"
       "allow": [
         "_INBOX.emergency_contact.>",
         "bush.project.*",
-        "emergency_contact.healthz.check",
-        "emergency_contact.healthz.worker"
+        "emergency_contact.>"
       ]
     }
   }

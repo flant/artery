@@ -5,6 +5,7 @@ module Artery
   # declared outgoing routes. Call it after the application has been eager loaded (`load_application`).
   class Permissions
     VARIABLE_NAME = /\A[A-Za-z_][A-Za-z0-9_]*\z/.freeze
+    SERVICE = /\A[^\s.*>]+\z/.freeze
     FILE = 'config/artery_permissions.json'
 
     # A reference to a nats.conf variable, written unquoted.
@@ -115,10 +116,12 @@ module Artery
       normalize(routes)
     end
 
+    # The whole namespace of the service: its own requests, health checks and the events of its own models it
+    # watches, so a new action or model needs no change of the server configuration. Routes it covers, compared by
+    # tokens, are left out; routes of other services and the inbox prefix outside the namespace stay listed.
     def subscribe
-      routes = ["#{inbox_prefix}.>", "#{service}.healthz.check", "#{service}.healthz.worker"]
-      routes += subscriptions.keys.map(&:to_route)
-      normalize(routes)
+      routes = ["#{inbox_prefix}.>"] + subscriptions.keys.map(&:to_route)
+      normalize([namespace] + routes.reject { |route| self.class.match?(namespace, route.to_s) })
     end
 
     # A user entry of the `authorization.users` list of nats.conf. The password is a reference to a variable
@@ -147,6 +150,14 @@ module Artery
 
     def subscriptions
       Artery.subscriptions || {}
+    end
+
+    # A wildcard in the service name would widen the namespace to other services, whitespace makes nats-server reject
+    # it, and Artery reads the first token of a route as its service.
+    def namespace
+      raise ArgumentError, "Service name #{service.inspect} is not a NATS subject token" unless SERVICE.match?(service)
+
+      "#{service}.>"
     end
 
     # nats-pure uses `_INBOX` when the backend names no prefix.

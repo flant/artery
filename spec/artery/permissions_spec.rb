@@ -59,12 +59,49 @@ describe Artery::Permissions do
   describe '#subscribe' do
     subject { described_class.new.subscribe }
 
-    it { is_expected.to eq(%w[_INBOX.test.> bush.user.* test.healthz.check test.healthz.worker test.sources.get]) }
+    it { is_expected.to eq(%w[_INBOX.test.> bush.user.* test.>]) }
 
     context 'without inbox prefix' do
       let(:backend) { instance_double(Artery::Backends::NATSPure, inbox_prefix: nil) }
 
       it { is_expected.to include('_INBOX.>') }
+    end
+
+    context 'with an inbox prefix inside the namespace of the service' do
+      let(:backend) { instance_double(Artery::Backends::NATSPure, inbox_prefix: 'test.replies') }
+
+      it { is_expected.to eq(%w[bush.user.* test.>]) }
+    end
+
+    context 'with subscriptions to its own events and to services named alike' do
+      let(:watch_subscription) do
+        instance_double(Artery::Subscription, uri: Artery::Routing.uri(service: :test, model: :source, action: '*'),
+                                              requested_routes: [])
+      end
+      let(:alike_subscriptions) do
+        %i[testing * test_old].map do |name|
+          uri = Artery::Routing.uri(service: name, model: :source, action: '*')
+          [uri, [instance_double(Artery::Subscription, uri: uri, requested_routes: [])]]
+        end
+      end
+
+      before do
+        allow(Artery).to receive(:subscriptions).and_return(
+          { get_subscription.uri => [get_subscription], watch_subscription.uri => [watch_subscription] }
+            .merge(alike_subscriptions.to_h)
+        )
+      end
+
+      it { is_expected.to eq(%w[*.source.* _INBOX.test.> test.> test_old.source.* testing.source.*]) }
+    end
+
+    context 'with a service name that is not one token' do
+      ['*', '>', 'billing.test', 'bush*', 'test 1', "test\t", ''].each do |name|
+        it "refuses #{name.inspect}" do
+          allow(Artery).to receive(:service_name).and_return(name)
+          expect { described_class.new.subscribe }.to raise_error(ArgumentError, /not a NATS subject token/)
+        end
+      end
     end
   end
 
@@ -110,6 +147,13 @@ describe Artery::Permissions do
       let(:written) { '' }
 
       it { is_expected.to include('service: nil -> "test"', '+ subscribe _INBOX.test.>') }
+    end
+
+    context 'with a file listing the routes of the service' do
+      let(:listed) { %w[test.healthz.check test.healthz.worker test.sources.get] }
+      let(:written) { described_class.new.dump.sub('"test.>"', listed.map(&:inspect).join(', ')) }
+
+      it { is_expected.to eq(['+ subscribe test.>', *listed.map { |route| "- subscribe #{route}" }]) }
     end
 
     context 'with a route written twice' do
