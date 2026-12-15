@@ -58,48 +58,49 @@ Artery works with NATS users whose permissions allow only the subjects of their 
 
 - `Artery.models`, the classes that call `artery_model`: a source model publishes its events;
 - `Artery.subscriptions`: the worker subscribes to them, and a subscription requests `get`, `get_updates` and `get_all` of the watched model as its handlers and synchronization options need;
-- health checks: the service's own `healthz.check` and `healthz.worker`, and `healthz.check` of `ARTERY_CHECK_ESSENTIAL_SERVICES` and of the services it subscribes to;
+- health checks: `healthz.check` of the service itself, of `ARTERY_CHECK_ESSENTIAL_SERVICES` and of the services it subscribes to;
 - the inbox prefix described above: `subscribe` on it, and `publish` on it as well when it is outside `_INBOX`, so the service can answer itself;
 - outgoing routes declared by the application or by gems.
+
+The service subscribes to its whole namespace, `<service>.>`: its requests such as `get`, its health checks, the events of its own models it watches and its other subscriptions there, so a new request it answers needs no change of the `subscribe` list. Routes outside the namespace are listed apart: subscriptions to other services, and the inbox prefix unless it lies inside the namespace (`_INBOX.<service>` does not). Subjects the service publishes stay listed one by one, so a new source model still adds its events to `publish`. The task fails when the service name cannot name a namespace: it is not one NATS token (it contains a dot, `*`, `>` or whitespace), it is `_INBOX` or it starts with `$`.
 
 Routes requested or published directly with `Artery.request` or `Artery.publish` are not visible from models and subscriptions. Declare them, for example in an initializer; a gem declares its own the same way:
 
 ```ruby
 Artery.configure do |config|
-  config.add_outgoing_routes 'madison.events.new', 'license_deckhouse.license.daas_tokens'
+  config.add_outgoing_routes 'other_service.events.new', 'another_service.tokens.issue'
 end
 ```
 
-Declare the same way the inbox prefixes of requesters outside `_INBOX` (`REPLIES.billing.>`), and `<service>.healthz.check` of a service that `artery-check <service>` checks while the service neither subscribes to it nor lists it in `ARTERY_CHECK_ESSENTIAL_SERVICES`.
+Declare the same way the inbox prefixes of requesters outside `_INBOX` (`REPLIES.other_service.>`), and `<service>.healthz.check` of a service that `artery-check <service>` checks while the service neither subscribes to it nor lists it in `ARTERY_CHECK_ESSENTIAL_SERVICES`.
 
-Subscriptions made with `Artery.subscribe` outside models are not included, apart from the health checks of Artery itself.
+Subscriptions made with `Artery.subscribe` outside models are not included, unless they lie in the namespace of the service.
 
 The user is named after the service; pass another name as the second task argument. Nothing is read from the connection credentials. The password is a reference to a variable holding its bcrypt hash, `$<SERVICE>_PASSWORD_HASH` by default; pass another name as the first task argument. Routes are sorted and unique, so the output can be compared with the configuration by a diff. Run the task with `ARTERY_CHECK_ESSENTIAL_SERVICES` set as in the deployment.
 
 When a source model is removed or renamed, keep its old route until the old processes are stopped and the publisher has sent the messages already queued for it.
 
 ```console
-$ bundle exec rake "artery:permissions[EMERGENCY_CONTACT_PASSWORD_HASH]"
+$ bundle exec rake "artery:permissions[MY_SERVICE_NATS_PASSWORD_HASH]"
 {
-  "user": "emergency_contact",
-  "password": $EMERGENCY_CONTACT_PASSWORD_HASH,
+  "user": "my_service",
+  "password": $MY_SERVICE_NATS_PASSWORD_HASH,
   "permissions": {
     "publish": {
       "allow": [
         "_INBOX.>",
-        "bush.healthz.check",
-        "bush.projects.get",
-        "bush.projects.get_all",
-        "bush.projects.get_updates",
-        "emergency_contact.healthz.check"
+        "my_service.healthz.check",
+        "other_service.healthz.check",
+        "other_service.projects.get",
+        "other_service.projects.get_all",
+        "other_service.projects.get_updates"
       ]
     },
     "subscribe": {
       "allow": [
-        "_INBOX.emergency_contact.>",
-        "bush.project.*",
-        "emergency_contact.healthz.check",
-        "emergency_contact.healthz.worker"
+        "_INBOX.my_service.>",
+        "my_service.>",
+        "other_service.project.*"
       ]
     }
   }
@@ -118,14 +119,14 @@ require 'artery/rspec'
 Artery.use_backend :fake
 
 # in a test
-Artery.backend.reply('bush.permission.effective_permissions', permissions: %w[read])
-Artery.backend.time_out('bush.users.get')
+Artery.backend.reply('other_service.permission.effective_permissions', permissions: %w[read])
+Artery.backend.time_out('other_service.users.get')
 Artery.backend.clear_replies # after each test
 ```
 
 With `ARTERY_STRICT_PERMISSIONS=1`, or `strict_permissions: true` in `backend_config`, requests, publishes and subscriptions outside the permissions file raise `Artery::PermissionDenied`, before a prepared reply is returned. The backend reads the file when it is built and fails if the file is missing; it does not load the application.
 
-`allow_artery('bush.users.*')` from `artery/rspec` allows requests and publishes to matching subjects for the current example, and `allow_artery(:all)` allows every call; prepared replies are unaffected.
+`allow_artery('other_service.users.*')` from `artery/rspec` allows requests and publishes to matching subjects for the current example, and `allow_artery(:all)` allows every call; prepared replies are unaffected.
 
 ```sh
 ARTERY_STRICT_PERMISSIONS=1 bundle exec rspec

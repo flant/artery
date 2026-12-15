@@ -9,11 +9,6 @@
   ],
   "subscribe": [
     "_INBOX.test.>",
-    "test.healthz.check",
-    "test.healthz.worker",
-    "test.source.*",
-    "test.sources.get",
-    "test.sources.get_all",
-    "test.sources.get_updates"
+    "test.>"
   ]
 }

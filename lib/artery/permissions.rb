@@ -5,6 +5,8 @@ module Artery
   # declared outgoing routes. Call it after the application has been eager loaded (`load_application`).
   class Permissions
     VARIABLE_NAME = /\A[A-Za-z_][A-Za-z0-9_]*\z/.freeze
+    # One subject token outside the prefixes NATS reserves for replies and for itself.
+    SERVICE = /\A(?!_INBOX\z|\$)[^\s.*>]+\z/.freeze
     FILE = 'config/artery_permissions.json'
 
     # A reference to a nats.conf variable, written unquoted.
@@ -115,10 +117,12 @@ module Artery
       normalize(routes)
     end
 
+    # The whole namespace of the service: its own requests, health checks and the events of its own models it
+    # watches, so a new request it answers needs no change of this list. Routes it covers, compared by tokens, are
+    # left out; routes of other services and the inbox prefix outside the namespace stay listed.
     def subscribe
-      routes = ["#{inbox_prefix}.>", "#{service}.healthz.check", "#{service}.healthz.worker"]
-      routes += subscriptions.keys.map(&:to_route)
-      normalize(routes)
+      routes = ["#{inbox_prefix}.>"] + subscriptions.keys.map(&:to_route)
+      normalize([namespace] + routes.reject { |route| self.class.match?(namespace, route.to_s) })
     end
 
     # A user entry of the `authorization.users` list of nats.conf. The password is a reference to a variable
@@ -147,6 +151,18 @@ module Artery
 
     def subscriptions
       Artery.subscriptions || {}
+    end
+
+    # A wildcard in the service name would widen the namespace to other services, `_INBOX` or `$` to the replies of
+    # other services or to the subjects of NATS itself, whitespace makes nats-server reject it, and Artery reads the
+    # first token of a route as its service.
+    def namespace
+      unless SERVICE.match?(service)
+        raise ArgumentError, "Service name #{service.inspect} cannot name a NATS namespace: it must be one subject " \
+                             'token outside _INBOX and $'
+      end
+
+      "#{service}.>"
     end
 
     # nats-pure uses `_INBOX` when the backend names no prefix.

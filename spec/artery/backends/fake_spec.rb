@@ -215,7 +215,13 @@ describe Artery::Backends::Fake do
       end
     end
 
-    context 'when it subscribes to a route of no subscription' do
+    context 'when it subscribes to a new route of its own service' do
+      it 'subscribes' do
+        expect { backend.subscribe('test.teams.archive') }.not_to raise_error
+      end
+    end
+
+    context 'when it subscribes to a route of another service of no subscription' do
       it 'fails with a hint' do
         expect { backend.subscribe('bush.users.*') }.to raise_error(Artery::PermissionDenied, /artery_watch_model/)
       end
