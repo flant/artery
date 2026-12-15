@@ -59,7 +59,7 @@ describe Artery::Permissions do
   describe '#subscribe' do
     subject { described_class.new.subscribe }
 
-    it { is_expected.to eq(%w[_INBOX.test.> bush.user.* test.>]) }
+    it { is_expected.to eq(['_INBOX.test.>', watch_subscription.uri.to_route, 'test.>']) }
 
     context 'without inbox prefix' do
       let(:backend) { instance_double(Artery::Backends::NATSPure, inbox_prefix: nil) }
@@ -70,7 +70,7 @@ describe Artery::Permissions do
     context 'with an inbox prefix inside the namespace of the service' do
       let(:backend) { instance_double(Artery::Backends::NATSPure, inbox_prefix: 'test.replies') }
 
-      it { is_expected.to eq(%w[bush.user.* test.>]) }
+      it { is_expected.to eq([watch_subscription.uri.to_route, 'test.>']) }
     end
 
     context 'with subscriptions to its own events and to services named alike' do
@@ -96,7 +96,7 @@ describe Artery::Permissions do
     end
 
     context 'with a service name that cannot name a namespace' do
-      ['*', '>', 'billing.test', 'bush*', 'test 1', "test\t", '', '_INBOX', '$SYS'].each do |name|
+      ['*', '>', 'other.test', 'other*', 'test 1', "test\t", '', '_INBOX', '$SYS'].each do |name|
         it "refuses #{name.inspect}" do
           allow(Artery).to receive(:service_name).and_return(name)
           expect { described_class.new.subscribe }.to raise_error(ArgumentError, /cannot name a NATS namespace/)
