@@ -1,7 +1,7 @@
 PATH
   remote: .
   specs:
-    artery (1.6.2)
+    artery (1.6.3)
       artery-browser (~> 0.1)
       concurrent-ruby (~> 1.0)
       multiblock (~> 0.2)
