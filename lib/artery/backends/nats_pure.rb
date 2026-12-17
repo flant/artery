@@ -29,20 +29,31 @@ module Artery
       end
 
       # NATS clears subscriptions on close. Only the request inbox can be recreated automatically.
-      module SubscriptionTracking
-        attr_reader :subscribed
+      module ClientTracking
+        attr_reader :subscribed, :reconnect_exhausted
 
         def subscribe(...)
           @subscribed = true
           super
         end
+
+        # The pool can also be temporarily empty during a manual close mid-reconnect.
+        # Capture the cause before nats-pure flushes pending writes and can replace it with EPIPE.
+        def close(...)
+          @reconnect_exhausted = server_pool.empty? && last_error.is_a?(::NATS::IO::NoServersError)
+          super
+        end
       end
+
+      ConnectionAttempt = Struct.new(:error)
+      private_constant :ConnectionAttempt
 
       def initialize(config = {})
         super
         @mode = :client
         @state_lock = Mutex.new
         @connect_lock = Mutex.new
+        @connect_attempt = ConnectionAttempt.new
       end
 
       def client
@@ -85,13 +96,7 @@ module Artery
 
       def request(route, data, opts = {})
         opts[:timeout] ||= Artery.request_timeout
-        connection = client
-        if connection.closed?
-          recover_for_next_request(connection)
-          raise ::NATS::IO::ConnectionClosedError
-        end
-
-        response = connection.request route, data, **opts
+        response = client_for_send.request route, data, **opts
         yield response.data
       rescue ::NATS::Timeout
         yield(TimeoutError.new(request: { route: route, data: data }))
@@ -100,16 +105,27 @@ module Artery
       end
 
       def publish(route, data)
-        client.publish route, data
+        client_for_send.publish route, data
       end
 
       private
 
-      # Serialize connection setup, including an explicit connect racing with recovery.
-      # Requests on a closed client and stop never wait on this lock.
+      # Never replay a failed request or publication on the replacement connection.
+      def client_for_send
+        connection = client
+        return connection unless connection.closed?
+
+        schedule_recovery(connection)
+        raise ::NATS::IO::ConnectionClosedError
+      end
+
+      # Capture the attempt before waiting for the lock. If it fails, its waiters
+      # receive the same error without each spending the full retry budget.
       def connect_client
+        attempt = @connect_attempt
         connection = @connect_lock.synchronize do
           raise ::NATS::IO::ConnectionClosedError if @mode == :stopped
+          raise attempt.error if attempt.error
 
           if !@client || @client.closed?
             open_client
@@ -131,7 +147,7 @@ module Artery
       def open_client
         client = ::NATS.connect(options)
         client.extend(PermissionViolationHandling)
-        client.extend(SubscriptionTracking)
+        client.extend(ClientTracking)
         client.on_error { |_nc, error, _sub| report_error(error) }
         client.on_reconnect { report_reconnection(client) }
         client.on_disconnect { Artery::Instrumentation.instrument(:connection, state: :disconnected) }
@@ -140,6 +156,10 @@ module Artery
 
         client.close
         nil
+      rescue StandardError => e
+        @connect_attempt.error = e
+        @connect_attempt = ConnectionAttempt.new
+        raise
       end
 
       def report_reconnection(client)
@@ -148,10 +168,9 @@ module Artery
         )
       end
 
-      # Only exhaustion of the native retry budget is recoverable. A worker or publisher
-      # started with #start owns its connection and has its own lifecycle.
-      def recover_for_next_request(connection)
-        return if connection.subscribed || !connection.last_error.is_a?(::NATS::IO::NoServersError)
+      # A worker or publisher started with #start owns its connection and has its own lifecycle.
+      def schedule_recovery(connection)
+        return if connection.subscribed || !connection.reconnect_exhausted
         return unless connection.options[:max_reconnect_attempts].positive?
 
         @state_lock.synchronize do

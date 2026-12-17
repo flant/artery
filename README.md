@@ -33,11 +33,13 @@ If a subscription raises an unhandled exception, the worker reports it and runs 
 
 An explicit success or error reply takes precedence over this fallback. If all handlers finish normally without replying, the requester still waits for its timeout. Replies from other processes or asynchronous jobs are outside the worker's tracking scope.
 
-## NATS request recovery
+## NATS connection recovery
 
-The NATS client first uses its normal reconnect policy (`ARTERY_RECONNECT_ATTEMPTS`, 10 by default). If it exhausts those attempts and closes, the next `Artery.request` starts a new connection in the background. That request and any others arriving before the connection is ready raise `NATS::IO::ConnectionClosedError`. Artery never replays them.
+The NATS client first uses its normal reconnect policy (`ARTERY_RECONNECT_ATTEMPTS`, 10 by default). If it exhausts those attempts and closes, the next `Artery.request` or `Artery.publish` starts a new connection in the background. That call and any others arriving before the connection is ready raise `NATS::IO::ConnectionClosedError`. Artery never replays them.
 
-Only one connection attempt runs at a time. After a failed attempt, another request can trigger recovery after `ARTERY_RECONNECT_TIMEOUT` seconds (at least one second). This applies to clients without application subscriptions. Workers, publishers run with `Artery.start`, explicitly stopped clients and clients with retries disabled keep their existing behavior.
+Only one recovery attempt runs at a time. If it fails, another request or publication can trigger recovery after `ARTERY_RECONNECT_TIMEOUT` seconds (at least one second). This applies to clients without application subscriptions. Workers, publishers run with `Artery.start`, explicitly stopped clients and clients with retries disabled keep their existing behavior.
+
+The initial connection is synchronous. Concurrent callers share its result. If it fails, all waiting callers receive the error and a later call can try again.
 
 ## Synchronization
 

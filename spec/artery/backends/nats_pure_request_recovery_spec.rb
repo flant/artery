@@ -2,7 +2,7 @@
 
 require 'timeout'
 
-describe Artery::Backends::NATSPure, '#request' do
+describe Artery::Backends::NATSPure do
   subject(:backend) { described_class.new(reconnect_timeout: 2) }
 
   let(:connection) { backend.client }
@@ -12,7 +12,7 @@ describe Artery::Backends::NATSPure, '#request' do
 
   before do
     # Exercise a real close without bringing down the server shared by the suite.
-    allow(connection).to receive(:last_error).and_return(NATS::IO::NoServersError.new)
+    allow(connection).to receive_messages(last_error: NATS::IO::NoServersError.new, server_pool: [])
     allow(replacement).to receive(:connected?) { !replacement.closed? }
     allow(replacement).to receive(:request).and_return(NATS::Msg.new(data: 'reply'))
     allow(NATS).to receive(:connect) do
@@ -49,6 +49,17 @@ describe Artery::Backends::NATSPure, '#request' do
     fresh.stop
     expect { fresh.request('test.get', '{}') }.to raise_error(NATS::IO::ConnectionClosedError)
     expect(NATS).to have_received(:connect).once
+  end
+
+  it 'recovers on publish alone without replaying the failed message', :aggregate_failures do
+    allow(replacement).to receive(:publish)
+    connection.close
+
+    expect { backend.publish('test.events', 'lost') }.to raise_error(NATS::IO::ConnectionClosedError)
+    finish_attempt
+    backend.publish('test.events', 'next')
+
+    expect(replacement).to have_received(:publish).once.with('test.events', 'next')
   end
 
   it 'starts one background connection and sends only the next request' do
@@ -143,8 +154,25 @@ describe Artery::Backends::NATSPure, '#request' do
     expect(NATS).not_to have_received(:connect)
   end
 
-  it 'respects a deliberate close' do
+  it 'recovers when flushing queued messages overwrote the last error', :aggregate_failures do
+    connection.close
+    allow(connection).to receive(:last_error).and_return(Errno::EPIPE.new)
+
+    expect_unavailable
+    finish_attempt
+    expect(request).to eq('reply')
+  end
+
+  it 'respects a manual close while the last server is being retried', :aggregate_failures do
     allow(connection).to receive(:last_error).and_return(nil)
+    connection.close
+    expect_unavailable
+    expect(NATS).not_to have_received(:connect)
+  end
+
+  it 'respects a deliberate close' do
+    allow(connection).to receive(:server_pool).and_call_original
+    allow(connection).to receive(:last_error).and_call_original
     connection.close
     expect_unavailable
     expect(NATS).not_to have_received(:connect)
@@ -164,10 +192,11 @@ describe Artery::Backends::NATSPure, '#request' do
     expect(NATS).not_to have_received(:connect)
   end
 
-  it 'leaves workers and publishers alone' do
+  it 'leaves workers and publishers started as services alone', :aggregate_failures do
     backend.start do
       connection.close
       expect_unavailable
+      expect { backend.publish('test.events', '{}') }.to raise_error(NATS::IO::ConnectionClosedError)
       backend.stop
     end
     expect(NATS).not_to have_received(:connect)
