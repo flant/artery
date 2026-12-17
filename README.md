@@ -33,6 +33,12 @@ If a subscription raises an unhandled exception, the worker reports it and runs 
 
 An explicit success or error reply takes precedence over this fallback. If all handlers finish normally without replying, the requester still waits for its timeout. Replies from other processes or asynchronous jobs are outside the worker's tracking scope.
 
+## NATS request recovery
+
+The NATS client first uses its normal reconnect policy (`ARTERY_RECONNECT_ATTEMPTS`, 10 by default). If it exhausts those attempts and closes, the next `Artery.request` starts a new connection in the background. That request and any others arriving before the connection is ready raise `NATS::IO::ConnectionClosedError`. Artery never replays them.
+
+Only one connection attempt runs at a time. After a failed attempt, another request can trigger recovery after `ARTERY_RECONNECT_TIMEOUT` seconds (at least one second). This applies to clients without application subscriptions. Workers, publishers run with `Artery.start`, explicitly stopped clients and clients with retries disabled keep their existing behavior.
+
 ## Synchronization
 
 `artery-sync [service ...]` synchronizes the subscriptions with `synchronize` or `synchronize_updates`, all of them or only those on the given services. A failed synchronization is reported through the error handler, and the rest still run: a request that times out, finds no responders or gets an error reply, a response in a wrong format, or an exception while handling it, including the request for the attributes of an update. A synchronization of updates stops at the first update whose attributes it requested and failed to get or handle: it saves the index of the last update handled before it, and the next run requests the updates again from the failed one. While the failure repeats, for example a handler error on one object, the subscription receives no updates after it. To move past such an update, call `Model.artery_resync!` when the subscription has `synchronize`: it requests all objects again. Otherwise set the `latest_index` of the subscription to the `_index` of the failed update, which the error context has in `subscription.data` (`extra.artery` in Sentry): `Model.artery[:subscriptions].detect { ... }.info.update!(latest_index: <_index>)`. The next run requests the updates after it, and the failed update is not handled. A `not_found` reply to that request skips the update and is not a failure. Any other exception while handling an update keeps the index before the page of updates, and the next run requests that page again.
