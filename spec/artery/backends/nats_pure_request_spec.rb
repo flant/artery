@@ -2,7 +2,7 @@
 
 describe Artery::Backends::NATSPure, '#request' do
   let(:backend) { described_class.new({}) }
-  let(:nats_client) { instance_double(NATS::Client, connected_server: nil, connected?: true) }
+  let(:nats_client) { instance_double(NATS::Client, connected_server: nil, connected?: true, closed?: false) }
   let(:errors) { [] }
 
   before do

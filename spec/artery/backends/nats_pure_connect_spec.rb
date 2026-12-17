@@ -28,6 +28,27 @@ describe Artery::Backends::NATSPure, '#connect' do
     allow(Artery::Instrumentation).to receive(:instrument) { |_name, payload| payloads << payload }
   end
 
+  context 'when callers overlap during the first connection' do
+    let(:release) { Queue.new }
+
+    before do
+      allow(NATS).to receive(:connect) do
+        release.pop
+        raise NATS::IO::AuthError, 'access denied'
+      end
+    end
+
+    it 'shares a failure with waiters and lets the next call retry', :aggregate_failures do
+      expect(overlapping_connections(backend, release)).to contain_exactly(
+        an_instance_of(NATS::IO::AuthError), an_instance_of(NATS::IO::AuthError)
+      )
+      expect(NATS).to have_received(:connect).once
+
+      allow(NATS).to receive(:connect).and_return(nats_client)
+      expect(backend.client).to equal(nats_client)
+    end
+  end
+
   it 'does not pass credentials on connected' do
     backend.connect
 

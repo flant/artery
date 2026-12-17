@@ -28,8 +28,36 @@ module Artery
         end
       end
 
+      # NATS clears subscriptions on close. Only the request inbox can be recreated automatically.
+      module ClientTracking
+        attr_reader :subscribed, :reconnect_exhausted
+
+        def subscribe(...)
+          @subscribed = true
+          super
+        end
+
+        # The pool can also be temporarily empty during a manual close mid-reconnect.
+        # Capture the cause before nats-pure flushes pending writes and can replace it with EPIPE.
+        def close(...)
+          @reconnect_exhausted = server_pool.empty? && last_error.is_a?(::NATS::IO::NoServersError)
+          super
+        end
+      end
+
+      ConnectionAttempt = Struct.new(:error)
+      private_constant :ConnectionAttempt
+
+      def initialize(config = {})
+        super
+        @mode = :client
+        @state_lock = Mutex.new
+        @connect_lock = Mutex.new
+        @connect_attempt = ConnectionAttempt.new
+      end
+
       def client
-        @client || connect
+        @client || connect_client
       end
 
       # Error handlers of the application run on their own thread, in order: on the reading thread of nats-pure a
@@ -43,56 +71,32 @@ module Artery
       delegate :connected?, :connecting?, :subscribe, :flush, to: :client
 
       def connect
-        @client ||= begin
-          client = ::NATS.connect(options)
-          client.extend(PermissionViolationHandling)
-
-          client.on_error { |_nc, error, _sub| report_error(error) }
-
-          client.on_reconnect do
-            Artery::Instrumentation.instrument(
-              :connection, state: :reconnected, server: sanitized_server(client.connected_server)
-            )
-          end
-
-          client.on_disconnect do
-            Artery::Instrumentation.instrument(:connection, state: :disconnected)
-          end
-
-          client.on_close do
-            Artery::Instrumentation.instrument(:connection, state: :closed)
-          end
-          client
-        end
-
-        Artery::Instrumentation.instrument(
-          :connection, state: :connected, server: sanitized_server(@client.connected_server)
-        )
-        @client.connect unless @client.connected?
-
-        @client
+        @state_lock.synchronize { @mode = :client if @mode == :stopped }
+        connect_client
       end
 
       def stop
-        client.close
+        connection = @state_lock.synchronize do
+          @mode = :stopped
+          @client
+        end
+        connection&.close
         @error_reporter&.shutdown
         @error_reporter = nil
-        @stop = true
       end
 
       def start
-        @stop = false
-        connect
+        @state_lock.synchronize { @mode = :service }
+        connect_client
 
         yield
 
-        sleep 0.1 until @stop
+        sleep 0.1 until @mode == :stopped
       end
 
       def request(route, data, opts = {})
         opts[:timeout] ||= Artery.request_timeout
-        # Always synchronous for now
-        response = client.request route, data, **opts
+        response = client_for_send.request route, data, **opts
         yield response.data
       rescue ::NATS::Timeout
         yield(TimeoutError.new(request: { route: route, data: data }))
@@ -101,10 +105,94 @@ module Artery
       end
 
       def publish(route, data)
-        client.publish route, data
+        client_for_send.publish route, data
       end
 
       private
+
+      # Never replay a failed request or publication on the replacement connection.
+      def client_for_send
+        connection = client
+        return connection unless connection.closed?
+
+        schedule_recovery(connection)
+        raise ::NATS::IO::ConnectionClosedError
+      end
+
+      # Capture the attempt before waiting for the lock. If it fails, its waiters
+      # receive the same error without each spending the full retry budget.
+      def connect_client
+        attempt = @connect_attempt
+        connection = @connect_lock.synchronize do
+          raise ::NATS::IO::ConnectionClosedError if @mode == :stopped
+          raise attempt.error if attempt.error
+
+          if !@client || @client.closed?
+            open_client
+          else
+            @client.connect unless @client.connected?
+            @client
+          end
+        end
+        raise ::NATS::IO::ConnectionClosedError unless connection
+
+        Artery::Instrumentation.instrument(
+          :connection, state: :connected, server: sanitized_server(connection.connected_server)
+        )
+        connection
+      end
+
+      # Reopening a closed client clears the reply map of requests still waiting for a timeout.
+      # Keep the new client private until it is ready, and discard it if stop won the race.
+      def open_client
+        client = ::NATS.connect(options)
+        client.extend(PermissionViolationHandling)
+        client.extend(ClientTracking)
+        client.on_error { |_nc, error, _sub| report_error(error) }
+        client.on_reconnect { report_reconnection(client) }
+        client.on_disconnect { Artery::Instrumentation.instrument(:connection, state: :disconnected) }
+        client.on_close { Artery::Instrumentation.instrument(:connection, state: :closed) }
+        return client if @state_lock.synchronize { @client = client unless @mode == :stopped }
+
+        client.close
+        nil
+      rescue StandardError => e
+        @connect_attempt.error = e
+        @connect_attempt = ConnectionAttempt.new
+        raise
+      end
+
+      def report_reconnection(client)
+        Artery::Instrumentation.instrument(
+          :connection, state: :reconnected, server: sanitized_server(client.connected_server)
+        )
+      end
+
+      # A worker or publisher started with #start owns its connection and has its own lifecycle.
+      def schedule_recovery(connection)
+        return if connection.subscribed || !connection.reconnect_exhausted
+        return unless connection.options[:max_reconnect_attempts].positive?
+
+        @state_lock.synchronize do
+          return unless @mode == :client && @client.equal?(connection)
+          return if @recovery&.alive?
+          return if @retry_after && Process.clock_gettime(Process::CLOCK_MONOTONIC) < @retry_after
+
+          @recovery = Thread.new { recover_connection(connection) }
+        end
+      end
+
+      def recover_connection(connection)
+        replacement = @connect_lock.synchronize do
+          return unless @mode == :client && @client.equal?(connection) && connection.closed? && !connection.subscribed
+
+          open_client
+        end
+        report_reconnection(replacement) if replacement
+      rescue StandardError => e
+        @retry_after = Process.clock_gettime(Process::CLOCK_MONOTONIC) + [config[:reconnect_timeout].to_f, 1].max
+        Artery.logger.warn "[Artery] NATS recovery failed: #{e.class}"
+      end
 
       # Reports errors sent by the server. Network errors are left to the disconnect and reconnect events.
       def report_error(error)
@@ -165,7 +253,7 @@ module Artery
       def options
         options = {}
 
-        options[:servers] = config[:servers]  unless config[:servers].blank?
+        options[:servers] = config[:servers].dup unless config[:servers].blank?
         options[:user]    = config[:user]     unless config[:user].blank?
         options[:pass]    = config[:password] unless config[:password].blank?
 
