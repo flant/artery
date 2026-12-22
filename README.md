@@ -162,7 +162,9 @@ To upgrade an existing publisher-mode deployment:
 2. Run the Artery migration. Writers can continue inserting rows. The migration preserves existing stream indexes and leaves rows beyond its initial ID cutoff for the upgraded publisher.
 3. Upgrade the other processes, including those that serve `get_updates`. Then start the upgraded publisher to drain the queue.
 
-New inline messages store their database ID as their publication index. When a model has no publisher cursor yet, the first publisher starts at the latest indexed inline message. Returning an existing publisher-mode stream to inline mode requires rebuilding its stream indexes and resetting subscriber cursors, because inline mode uses database IDs.
+New inline messages store their database ID as their publication index. For a model without a row in `artery_model_infos`, the first publisher starts at the latest indexed inline message. For an existing row with `last_published_id = 0`, publisher initialization uses the stored `latest_index`, which can lag behind inline delivery. When switching an inline-only model with such a row, stop inline publication and set its `last_published_id` to that model's `MAX(publication_index)` before starting the publisher. Use that procedure only for inline-only models with no pending publisher backlog.
+
+Returning an existing publisher-mode stream to inline mode requires rebuilding its stream indexes and resetting subscriber cursors, because inline mode uses database IDs.
 
 ```ruby
 Artery.configure do |config|
