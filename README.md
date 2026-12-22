@@ -156,7 +156,13 @@ Messages are published directly from the `after_commit` callback. No additional 
 
 A separate Publisher process polls `artery_messages` for committed messages. It assigns increasing indexes per model and stores them before sending the batch. A message that commits late receives a new stream index, even if its database ID is lower than those already sent. Live events and `get_updates` use the same indexes. The message insert remains part of the source transaction. **Recommended for production.**
 
-Before upgrading an existing publisher-mode deployment, stop the old publisher and processes that write messages or serve synchronization requests. Run the new Artery migration, then start the upgraded processes together. The migration keeps the existing stream indexes and the pending backlog. Keep the stream in publisher mode after upgrading, since inline mode uses database IDs. Returning to the previous indexing scheme requires resetting subscribers' cursors.
+To upgrade an existing publisher-mode deployment:
+
+1. Stop the old publisher before running the migration. If it sends a message with an empty publication index after backfill, the upgraded publisher will send that message again under a new index.
+2. Run the Artery migration. Writers can continue inserting rows. The migration preserves existing stream indexes and leaves rows beyond its initial ID cutoff for the upgraded publisher.
+3. Upgrade the other processes, including those that serve `get_updates`. Then start the upgraded publisher to drain the queue.
+
+New inline messages store their database ID as their publication index. When a model has no publisher cursor yet, the first publisher starts at the latest indexed inline message. Returning an existing publisher-mode stream to inline mode requires rebuilding its stream indexes and resetting subscriber cursors, because inline mode uses database IDs.
 
 ```ruby
 Artery.configure do |config|

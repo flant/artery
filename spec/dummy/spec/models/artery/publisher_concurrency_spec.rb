@@ -10,14 +10,14 @@ RSpec.describe Artery::Publisher, 'with concurrent inserts', type: :model do
   let(:messages) { Artery.message_class.where(model: model_name) }
 
   before do
-    skip 'Concurrent inserts require PostgreSQL' unless ActiveRecord::Base.connection.adapter_name == 'PostgreSQL'
+    skip 'SQLite serializes writes' if ActiveRecord::Base.connection.adapter_name == 'SQLite'
 
     allow(Artery).to receive(:inline_publish?).and_return(false)
     Artery.model_info_class.create!(model: model_name)
   end
 
   after do
-    if ActiveRecord::Base.connection.adapter_name == 'PostgreSQL'
+    unless ActiveRecord::Base.connection.adapter_name == 'SQLite'
       messages.delete_all
       Artery.model_info_class.where(model: model_name).delete_all
     end

@@ -94,14 +94,17 @@ module Artery
       Artery.model_info_class.transaction do
         row = Artery.model_info_class.lock.find_by!(model: model)
         scope = Artery.message_class.where(model: model)
-        unindexed = scope.where(publication_index: nil).order(:id).limit(BATCH_SIZE).to_a
-        next if unindexed.empty?
+        pending = scope.where(publication_index: nil)
+        ids = pending.order(:id).limit(BATCH_SIZE).pluck(:id)
+        next if ids.empty?
 
         index = [row.last_published_id, scope.maximum(:publication_index).to_i].max
-        unindexed.each do |message|
-          index = [index + 1, message.id].max
-          message.update!(publication_index: index)
+        indexes = Arel::Nodes::Case.new(Artery.message_class.arel_table[:id])
+        ids.each do |id|
+          index = [index + 1, id].max
+          indexes.when(id).then(index)
         end
+        pending.where(id: ids).update_all(publication_index: indexes)
       end
     end
 

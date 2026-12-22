@@ -9,6 +9,7 @@ module Artery
 
       serialize :data, coder: JSON
 
+      after_create :record_inline_index, if: -> { Artery.inline_publish? && has_attribute?(:publication_index) }
       after_commit :publish_to_artery, on: :create, if: -> { Artery.inline_publish? }
 
       def index
@@ -42,6 +43,12 @@ module Artery
         scope = scope.where(self.class.arel_table[column].lt(index)) if index
 
         scope.reverse_order.limit(1).pluck(column).first.to_i
+      end
+
+      private
+
+      def record_inline_index
+        update_column(:publication_index, id)
       end
     end
   end
