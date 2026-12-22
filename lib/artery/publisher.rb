@@ -48,7 +48,8 @@ module Artery
     end
 
     def discover_models
-      current = Artery.model_info_class.pluck(:model)
+      sources = Artery.models.select(&:artery_source_model?).map { |model| model.artery_model_name.to_s }
+      current = (Artery.model_info_class.pluck(:model) + sources).uniq
 
       (@known_models - current).each do |removed|
         @known_models.delete(removed)
@@ -87,22 +88,37 @@ module Artery
       @busy_models&.delete(model)
     end
 
-    def publish_batch(model)
+    # Commit the indexes before sending. If publication fails after a partial batch, a retry
+    # must send the same messages at the same indexes, even if an older insert just committed.
+    def index_batch(model)
       Artery.model_info_class.transaction do
-        row = Artery.model_info_class.lock('FOR UPDATE').find_by!(model: model)
-
+        row = Artery.model_info_class.lock.find_by!(model: model)
         scope = Artery.message_class.where(model: model)
-        messages = scope.where(scope.arel_table[:id].gt(row.last_published_id))
-                        .order(:id)
-                        .limit(BATCH_SIZE)
+        unindexed = scope.where(publication_index: nil).order(:id).limit(BATCH_SIZE).to_a
+        next if unindexed.empty?
 
-        return 0 if messages.empty?
+        index = [row.last_published_id, scope.maximum(:publication_index).to_i].max
+        unindexed.each do |message|
+          index = [index + 1, message.id].max
+          message.update!(publication_index: index)
+        end
+      end
+    end
+
+    def publish_batch(model)
+      index_batch(model)
+
+      Artery.model_info_class.transaction do
+        row = Artery.model_info_class.lock.find_by!(model: model)
+        messages = Artery.message_class.after_index(model, row.last_published_id).limit(BATCH_SIZE).to_a
+
+        next 0 if messages.empty?
 
         prev_index = row.last_published_id
         Instrumentation.instrument(:publisher, action: :publishing, model: model, count: messages.size) do
           messages.each do |msg|
             msg.publish_to_artery(previous_index: prev_index)
-            prev_index = msg.id
+            prev_index = msg.index
           end
         end
 

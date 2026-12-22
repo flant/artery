@@ -154,7 +154,9 @@ Messages are published directly from the `after_commit` callback. No additional 
 
 ### Publisher mode (`inline_publish = false`)
 
-A separate Publisher process polls `artery_messages` and publishes them to NATS in strict `id` order, guaranteeing a correct `_previous_index` chain. Messages are persisted inside the model transaction (`before_commit`) without any locks, so there is no contention overhead. **Recommended for production.**
+A separate Publisher process polls `artery_messages` for committed messages. It assigns increasing indexes per model and stores them before sending the batch. A message that commits late receives a new stream index, even if its database ID is lower than those already sent. Live events and `get_updates` use the same indexes. The message insert remains part of the source transaction. **Recommended for production.**
+
+Before upgrading an existing publisher-mode deployment, stop the old publisher and processes that write messages or serve synchronization requests. Run the new Artery migration, then start the upgraded processes together. The migration keeps the existing stream indexes and the pending backlog. Keep the stream in publisher mode after upgrading, since inline mode uses database IDs. Returning to the previous indexing scheme requires resetting subscribers' cursors.
 
 ```ruby
 Artery.configure do |config|

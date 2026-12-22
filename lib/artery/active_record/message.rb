@@ -11,19 +11,23 @@ module Artery
 
       after_commit :publish_to_artery, on: :create, if: -> { Artery.inline_publish? }
 
-      alias index id
+      def index
+        self[self.class.index_column]
+      end
 
       class << self
         def after_index(model, index)
           where(model: model)
-            .where(arel_table[:id].gt(index)).order(:id)
+            .where(arel_table[index_column].gt(index)).order(index_column)
         end
 
         def latest_index(model)
-          last_message_id = where(model: model).maximum(:id).to_i
-          return last_message_id unless last_message_id.zero?
+          latest = where(model: model).maximum(index_column).to_i
+          [latest, Artery.model_info_class.last_published_id_for(model)].max
+        end
 
-          Artery.model_info_class.last_published_id_for(model)
+        def index_column
+          Artery.inline_publish? ? :id : :publication_index
         end
 
         def delete_old
@@ -33,10 +37,11 @@ module Artery
       end
 
       def previous_index
-        scope = self.class.where(model: model).order(:id)
-        scope = scope.where(self.class.arel_table[:id].lt(index)) if index
+        column = self.class.index_column
+        scope = self.class.where(model: model).where.not(column => nil).order(column)
+        scope = scope.where(self.class.arel_table[column].lt(index)) if index
 
-        scope.select(:id).last&.id.to_i
+        scope.reverse_order.limit(1).pluck(column).first.to_i
       end
     end
   end

@@ -13,6 +13,7 @@ gemspec
 # To use a debugger
 # gem 'byebug', group: [:development, :test]
 
+gem 'pg', '~> 1.6'
 gem 'sqlite3'
 
 gem 'async', '~> 2.34'

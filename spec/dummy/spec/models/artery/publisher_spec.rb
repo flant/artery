@@ -6,6 +6,8 @@ RSpec.describe Artery::Publisher do
   let(:model_name) { 'source' }
 
   before do
+    allow(Artery).to receive(:inline_publish?).and_return(false)
+
     Artery::ActiveRecord::ModelInfo.find_or_create_by!(model: model_name) do |r|
       r.latest_index = 0
       r.last_published_id = 0
@@ -71,6 +73,20 @@ RSpec.describe Artery::Publisher do
       expect(received.size).to eq(1)
       expect(received[0]['_previous_index']).to eq(first_message.id)
     end
+  end
+
+  it 'preserves assigned indexes across a partial publish failure', :aggregate_failures do
+    create(:source)
+    create(:source)
+    first, second = Artery.message_class.where(model: model_name).order(:id).to_a
+
+    allow(Artery).to receive(:publish)
+    allow(Artery).to receive(:publish).with(second.route, hash_including('uuid' => second.data.fetch('uuid')))
+                                      .and_raise('publish failed')
+
+    expect { publisher.send(:publish_batch, model_name) }.to raise_error('publish failed')
+    expect(Artery.message_class.after_index(model_name, 0).pluck(:publication_index)).to eq([first.id, second.id])
+    expect(Artery.model_info_class.last_published_id_for(model_name)).to eq(0)
   end
 
   describe '#process_model (via send)' do
