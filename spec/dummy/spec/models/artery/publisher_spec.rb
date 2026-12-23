@@ -6,9 +6,38 @@ RSpec.describe Artery::Publisher do
   let(:model_name) { 'source' }
 
   before do
+    allow(Artery).to receive(:inline_publish?).and_return(false)
+
     Artery::ActiveRecord::ModelInfo.find_or_create_by!(model: model_name) do |r|
       r.latest_index = 0
       r.last_published_id = 0
+    end
+  end
+
+  describe '#discover_models (via send)' do
+    before do
+      Artery.model_info_class.where(model: model_name).delete_all
+      publisher.instance_variable_set(:@known_models, Concurrent::Set.new)
+    end
+
+    it 'publishes a newly discovered source model with no cursor' do
+      create(:source)
+      publisher.send(:discover_models)
+
+      expect(publisher.send(:publish_batch, model_name)).to eq(1)
+    end
+
+    it 'starts after indexed inline messages when a model switches to publisher mode', :aggregate_failures do
+      allow(Artery).to receive(:inline_publish?).and_return(true)
+      create(:source)
+      inline_message = Artery.message_class.find_by!(model: model_name)
+      expect(inline_message.publication_index).to eq(inline_message.id)
+
+      allow(Artery).to receive(:inline_publish?).and_return(false)
+      publisher.send(:discover_models)
+
+      expect(Artery.model_info_class.last_published_id_for(model_name)).to eq(inline_message.id)
+      expect(publisher.send(:publish_batch, model_name)).to eq(0)
     end
   end
 
@@ -71,6 +100,32 @@ RSpec.describe Artery::Publisher do
       expect(received.size).to eq(1)
       expect(received[0]['_previous_index']).to eq(first_message.id)
     end
+  end
+
+  it 'assigns all stream indexes in a batch with one UPDATE' do
+    3.times { create(:source) }
+    updates = []
+    capture = ->(*, payload) { updates << payload[:sql] if payload[:sql].match?(/\AUPDATE [`"]artery_messages[`"]/i) }
+
+    ActiveSupport::Notifications.subscribed(capture, 'sql.active_record') do
+      publisher.send(:publish_batch, model_name)
+    end
+
+    expect(updates.size).to eq(1)
+  end
+
+  it 'preserves assigned indexes across a partial publish failure', :aggregate_failures do
+    create(:source)
+    create(:source)
+    first, second = Artery.message_class.where(model: model_name).order(:id).to_a
+
+    allow(Artery).to receive(:publish)
+    allow(Artery).to receive(:publish).with(second.route, hash_including('uuid' => second.data.fetch('uuid')))
+                                      .and_raise('publish failed')
+
+    expect { publisher.send(:publish_batch, model_name) }.to raise_error('publish failed')
+    expect(Artery.message_class.after_index(model_name, 0).pluck(:publication_index)).to eq([first.id, second.id])
+    expect(Artery.model_info_class.last_published_id_for(model_name)).to eq(0)
   end
 
   describe '#process_model (via send)' do

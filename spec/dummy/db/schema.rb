@@ -10,13 +10,15 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_03_26_132618) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_22_132000) do
   create_table "artery_messages", force: :cascade do |t|
     t.string "version"
     t.string "model", null: false
     t.string "action", null: false
     t.text "data", null: false
     t.datetime "created_at"
+    t.bigint "publication_index"
+    t.index ["model", "publication_index"], name: "index_artery_messages_on_model_and_publication_index", unique: true
     t.index ["model"], name: "index_artery_messages_on_model"
   end
 

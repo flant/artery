@@ -154,7 +154,17 @@ Messages are published directly from the `after_commit` callback. No additional 
 
 ### Publisher mode (`inline_publish = false`)
 
-A separate Publisher process polls `artery_messages` and publishes them to NATS in strict `id` order, guaranteeing a correct `_previous_index` chain. Messages are persisted inside the model transaction (`before_commit`) without any locks, so there is no contention overhead. **Recommended for production.**
+A separate Publisher process polls `artery_messages` for committed messages. It assigns increasing indexes per model and stores them before sending the batch. A message that commits late receives a new stream index, even if its database ID is lower than those already sent. Live events and `get_updates` use the same indexes. The message insert remains part of the source transaction. **Recommended for production.**
+
+To upgrade an existing publisher-mode deployment:
+
+1. Stop the old publisher before running the migration. If it sends a message with an empty publication index after backfill, the upgraded publisher will send that message again under a new index.
+2. Run the Artery migration. Writers can continue inserting rows. The migration preserves existing stream indexes and leaves rows beyond its initial ID cutoff for the upgraded publisher.
+3. Upgrade the other processes, including those that serve `get_updates`. Then start the upgraded publisher to drain the queue.
+
+New inline messages store their database ID as their publication index. For a model without a row in `artery_model_infos`, the first publisher starts at the latest indexed inline message. For an existing row with `last_published_id = 0`, publisher initialization uses the stored `latest_index`, which can lag behind inline delivery. When switching an inline-only model with such a row, stop inline publication and set its `last_published_id` to that model's `MAX(publication_index)` before starting the publisher. Use that procedure only for inline-only models with no pending publisher backlog.
+
+Returning an existing publisher-mode stream to inline mode requires rebuilding its stream indexes and resetting subscriber cursors, because inline mode uses database IDs.
 
 ```ruby
 Artery.configure do |config|
